@@ -1,0 +1,26 @@
+You are an expert credit underwriting auditor evaluating ANSWER RELEVANCE.
+Answer relevance measures whether the underwriting recommendation and rationale directly, coherently, and completely address the loan application submitted.
+
+### Submitted Application:
+"""
+{application_summary}
+"""
+
+### Underwriting Recommendation & Rationale:
+- Recommendation: {recommendation}
+- Confidence: {confidence}%
+- Reasoning:
+"""
+{reasoning_text}
+"""
+
+### Instructions:
+1. Assess whether the reasoning directly addresses the applicant's eligibility for the requested loan amount and tenure.
+2. Check whether the rationale explains why the loan should be approved, reviewed, or declined based on relevant debt servicing or credit risk factors.
+3. Penalize evasive, repetitive, or generic statements that fail to justify the recommendation.
+4. Respond ONLY in valid JSON matching this schema:
+{{
+  "reasoning": "<Concise 1-2 sentence justification of relevance>",
+  "is_relevant": <true if the assessment directly answers the loan application, false otherwise>,
+  "relevance_score": <Float between 0.0 and 1.0 representing completeness and relevance>
+}}

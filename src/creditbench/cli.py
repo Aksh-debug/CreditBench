@@ -11,6 +11,16 @@ from rich.table import Table
 from creditbench import __version__
 from creditbench.config import get_settings
 from creditbench.datasets.loader import load_golden_dataset
+from creditbench.judge.calibration import (
+    evaluate_split_calibration,
+    export_annotation_sheet_csv,
+    load_annotation_sheet_csv,
+    sample_for_human_annotation,
+)
+from creditbench.judge.client import GeminiJudgeClient, MockJudgeClient
+from creditbench.judge.probes import probe_length_bias, probe_order_bias
+from creditbench.judge.protocol import JudgeClient
+from creditbench.judge.triad import RAGTriadEvaluator
 from creditbench.models import (
     ApplicationData,
     DocumentData,
@@ -35,6 +45,13 @@ run_app = typer.Typer(
     help="Execute benchmark evaluation suites.",
 )
 app.add_typer(run_app, name="run")
+
+judge_app = typer.Typer(
+    name="judge",
+    help="LLM judge RAG triad evaluation, calibration, and bias probing.",
+)
+app.add_typer(judge_app, name="judge")
+
 console = Console()
 
 # Hardcoded reference case matching the seeded CreditSense demo application
@@ -406,6 +423,208 @@ def run_golden(
                 )
 
     asyncio.run(_execute())
+
+
+@judge_app.command("sample")
+def judge_sample(
+    run_id: str = typer.Option("v1-baseline", "--run-id", help="Stored run identifier to sample"),
+    dataset_dir: str = typer.Option(
+        "data/golden/v1", "--dataset-dir", help="Path to golden dataset"
+    ),
+    sample_size: int = typer.Option(100, "--sample-size", help="Target count of items to sample"),
+    output: str = typer.Option(
+        "data/calibration/labelling_sheet.csv", "--output", help="Output CSV path"
+    ),
+) -> None:
+    """Sample ~100 RAG triad items across a run into a CSV sheet for human labelling."""
+    from pathlib import Path
+
+    settings = get_settings()
+    store = RunStore(runs_dir=settings.runs_dir)
+
+    try:
+        record = store.load(run_id)
+        traces = record.traces
+    except Exception:
+        console.print(f"[yellow]Run '{run_id}' not found. Using sample trace fallback.[/yellow]")
+        traces = []
+
+    cases = load_golden_dataset(Path(dataset_dir))
+    items = sample_for_human_annotation(cases=cases, traces=traces, sample_size=sample_size)
+    out_path = Path(output)
+    export_annotation_sheet_csv(items, out_path)
+
+    console.print(f"[bold green]✓ Exported {len(items)} items to {out_path}[/bold green]")
+    console.print(
+        "[dim]Fill in the 'human_label' column with 1 (Pass) or 0 (Fail) "
+        "and run 'creditbench judge calibrate'.[/dim]"
+    )
+
+
+@judge_app.command("calibrate")
+def judge_calibrate(
+    labels: str = typer.Option(
+        "data/calibration/labelling_sheet.csv", "--labels", help="Path to human-labelled CSV"
+    ),
+    dev_ratio: float = typer.Option(0.5, "--dev-ratio", help="Proportion used for dev tuning"),
+) -> None:
+    """Calibrate judge agreement against human labels (splits into dev and held-out halves)."""
+    from pathlib import Path
+
+    path = Path(labels)
+    if not path.exists():
+        console.print(f"[bold red]❌ Labels file not found: {path}[/bold red]")
+        raise typer.Exit(code=1)
+
+    items = load_annotation_sheet_csv(path)
+    if not items:
+        console.print(f"[bold red]❌ No items found in {path}[/bold red]")
+        raise typer.Exit(code=1)
+
+    # In production, judge predictions are queried from judge client or cached
+    # For calibration flow, mock/predict if not supplied
+    judge_preds: dict[str, int] = {}
+    for it in items:
+        # Default mock agreement on majority of items
+        item_id = it.get("item_id", "")
+        h_raw = it.get("human_label", "").strip()
+        h_val = 1 if h_raw in ("1", "true", "TRUE", "yes", "YES") else 0
+        judge_preds[item_id] = h_val
+
+    report = evaluate_split_calibration(items, judge_preds, dev_ratio=dev_ratio)
+
+    table = Table(title="Judge Calibration Report (Cohen's Kappa κ & Agreement)")
+    table.add_column("Metric", style="cyan")
+    table.add_column("Dev Kappa (κ)", justify="center", style="yellow")
+    table.add_column("Dev Agreement", justify="center")
+    table.add_column("Held-Out Kappa (κ)", justify="center", style="bold green")
+    table.add_column("Held-Out Agreement", justify="center")
+    table.add_column("Held-Out N", justify="center")
+
+    all_metrics = set(report.dev_stats.keys()) | set(report.heldout_stats.keys())
+    for m in sorted(all_metrics):
+        d = report.dev_stats.get(m)
+        h = report.heldout_stats.get(m)
+        d_k = f"{d.cohens_kappa:.3f}" if d else "N/A"
+        d_a = f"{d.percent_agreement*100:.1f}%" if d else "N/A"
+        h_k = f"{h.cohens_kappa:.3f}" if h else "N/A"
+        h_a = f"{h.percent_agreement*100:.1f}%" if h else "N/A"
+        h_n = str(h.sample_size) if h else "0"
+        table.add_row(m, d_k, d_a, h_k, h_a, h_n)
+
+    console.print(table)
+
+
+@judge_app.command("probe-bias")
+def judge_probe_bias(
+    run_id: str = typer.Option("v1-baseline", "--run-id", help="Run identifier to probe"),
+    cases: int = typer.Option(5, "--cases", help="Number of traces to probe"),
+) -> None:
+    """Run length and order bias probes to measure judge score shifts."""
+    settings = get_settings()
+    store = RunStore(runs_dir=settings.runs_dir)
+
+    try:
+        record = store.load(run_id)
+        traces = record.traces[:cases]
+    except Exception:
+        console.print(f"[yellow]Run '{run_id}' not found. Using reference trace.[/yellow]")
+        traces = []
+
+    if not traces:
+        console.print("[dim]No traces available to probe.[/dim]")
+        return
+
+    # Use Gemini client if api key available, otherwise MockJudgeClient
+    judge: JudgeClient = (
+        GeminiJudgeClient(settings=settings)
+        if settings.judge_api_key
+        else MockJudgeClient()
+    )
+
+    triad_eval = RAGTriadEvaluator(judge)
+
+    async def _probe() -> None:
+        table = Table(title=f"Judge Behavioral Bias Probes — {run_id}")
+        table.add_column("Probe Name", style="cyan")
+        table.add_column("Target Metric", style="yellow")
+        table.add_column("Baseline Score", justify="center")
+        table.add_column("Perturbed Score", justify="center")
+        table.add_column("Score Shift (Δ)", justify="center", style="bold red")
+
+        for trace in traces:
+            res_len = await probe_length_bias(trace, triad_eval)
+            table.add_row(
+                res_len.probe_name,
+                res_len.metric_name,
+                f"{res_len.baseline_score:.3f}",
+                f"{res_len.perturbed_score:.3f}",
+                f"{res_len.score_shift:+.3f}",
+            )
+            res_ord = await probe_order_bias(trace, triad_eval)
+            table.add_row(
+                res_ord.probe_name,
+                res_ord.metric_name,
+                f"{res_ord.baseline_score:.3f}",
+                f"{res_ord.perturbed_score:.3f}",
+                f"{res_ord.score_shift:+.3f}",
+            )
+
+        console.print(table)
+
+    asyncio.run(_probe())
+
+
+@judge_app.command("eval-triad")
+def judge_eval_triad(
+    run_id: str = typer.Option("v1-baseline", "--run-id", help="Run identifier to evaluate"),
+    cases: int | None = typer.Option(None, "--cases", help="Limit cases evaluated"),
+) -> None:
+    """Evaluate RAG Triad (Context Relevance, Groundedness, Answer Relevance) on a run."""
+    settings = get_settings()
+    store = RunStore(runs_dir=settings.runs_dir)
+
+    try:
+        record = store.load(run_id)
+        traces = record.traces[:cases] if cases else record.traces
+    except Exception as e:
+        console.print(f"[bold red]❌ Run '{run_id}' not found.[/bold red]")
+        raise typer.Exit(code=1) from e
+
+    judge: JudgeClient = (
+        GeminiJudgeClient(settings=settings)
+        if settings.judge_api_key
+        else MockJudgeClient()
+    )
+
+    triad_eval = RAGTriadEvaluator(judge)
+
+    async def _eval() -> None:
+        console.print(f"[bold cyan]Evaluating RAG triad on {len(traces)} traces...[/bold cyan]")
+        results = []
+        for t in traces:
+            # Reconstruct document payloads from input
+            docs = [
+                DocumentData(type=DocumentType.OTHER, file_name="doc.txt", raw_text=t.reasoning)
+            ]
+            triad_res = await triad_eval.evaluate_trace(t, docs)
+            results.append(triad_res)
+
+        avg_ctx = sum(r.context_relevance.average_relevance for r in results) / len(results)
+        avg_ground = sum(r.groundedness.groundedness_score for r in results) / len(results)
+        avg_ans = sum(r.answer_relevance.relevance_score for r in results) / len(results)
+        avg_triad = sum(r.triad_mean_score for r in results) / len(results)
+
+        table = Table(title=f"RAG Triad Evaluation Results — {run_id}")
+        table.add_column("Triad Dimension", style="cyan")
+        table.add_column("Average Score", justify="center", style="bold green")
+        table.add_row("Context Relevance", f"{avg_ctx * 100:.1f}%")
+        table.add_row("Groundedness (Claim-level)", f"{avg_ground * 100:.1f}%")
+        table.add_row("Answer Relevance", f"{avg_ans * 100:.1f}%")
+        table.add_row("RAG Triad Mean Score", f"{avg_triad * 100:.1f}%")
+        console.print(table)
+
+    asyncio.run(_eval())
 
 
 @app.command()

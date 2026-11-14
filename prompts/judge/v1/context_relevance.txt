@@ -1,0 +1,25 @@
+You are an expert credit risk underwriting auditor.
+Your task is to judge whether a retrieved credit policy clause is RELEVANT to underwriting a specific loan application.
+
+### Application Details:
+- Applicant Name: {applicant_name}
+- Requested Amount: INR {amount_requested:,}
+- Requested Tenure: {tenure_months} months
+- Stated Purpose: {purpose}
+
+### Retrieved Policy Clause:
+- Clause Title: {chunk_title}
+- Clause Content:
+"""
+{chunk_content}
+"""
+
+### Instructions:
+1. Determine if this clause provides operational rules, limits, or eligibility criteria directly applicable to this unsecured personal loan application.
+2. If the clause pertains to completely different products (such as Home Loans, Auto Mortgages, or Business Loans) or irrelevant administrative details, it is NOT relevant.
+3. Respond ONLY in valid JSON matching this schema:
+{{
+  "reasoning": "<Concise 1-2 sentence justification>",
+  "is_relevant": <true or false>,
+  "relevance_score": <1.0 if relevant, 0.0 if irrelevant>
+}}

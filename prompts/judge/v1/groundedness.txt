@@ -1,0 +1,32 @@
+You are an expert AI underwriting auditor evaluating the GROUNDEDNESS of an underwriting assessment.
+Groundedness measures whether every factual claim made in the reasoning is supported by the verified context.
+
+### Context (Applicant Documents & Verified Extracted Profile):
+"""
+{applicant_context}
+"""
+
+### Context (Retrieved Policy Clauses):
+"""
+{policy_context}
+"""
+
+### Underwriting Reasoning to Audit:
+"""
+{reasoning_text}
+"""
+
+### Instructions:
+1. Deconstruct the underwriting reasoning into distinct, atomic factual claims (financial figures, applicant conduct, policy rules applied).
+2. For each claim, check whether it is DIRECTLY SUPPORTED by the provided applicant context or policy clauses.
+3. If a claim invents numbers, misquotes the policy, or asserts unverified facts, mark is_supported as false.
+4. Respond ONLY in valid JSON matching this schema:
+{{
+  "claims": [
+    {{
+      "claim": "<The atomic factual statement extracted from reasoning>",
+      "is_supported": <true if supported by context, false if hallucinated or contradicted>,
+      "evidence": "<Direct excerpt from context supporting the claim, or reason why it is ungrounded>"
+    }}
+  ]
+}}

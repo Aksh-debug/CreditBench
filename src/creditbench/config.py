@@ -71,6 +71,22 @@ class Settings(BaseSettings):
         default="",
         description="API key for judge provider",
     )
+    judge_cache_enabled: bool = Field(
+        default=True,
+        description="Whether on-disk response caching is enabled for judge calls",
+    )
+    judge_cache_dir: Path = Field(
+        default=Path(".cache/judge_responses"),
+        description="Directory where cached judge LLM responses are stored",
+    )
+    judge_timeout_seconds: float = Field(
+        default=30.0,
+        description="Timeout in seconds for judge LLM API calls",
+    )
+    judge_temperature: float = Field(
+        default=0.0,
+        description="Temperature for judge completions (0.0 for deterministic evaluation)",
+    )
 
 
 @lru_cache(maxsize=1)

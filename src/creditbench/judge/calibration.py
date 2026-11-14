@@ -1,0 +1,235 @@
+"""Judge calibration engine and Cohen's kappa agreement statistics.
+
+Implements pure mathematical calculation of Cohen's kappa, stratified dev/held-out splitting,
+and sampling of benchmark items for human annotation.
+"""
+
+from __future__ import annotations
+
+import csv
+import random
+from pathlib import Path
+from typing import Any
+
+from creditbench.models import CalibrationMetricStats, CalibrationReport, GoldenCase, PipelineTrace
+
+
+def compute_cohens_kappa(
+    human_labels: list[int | bool],
+    judge_labels: list[int | bool],
+) -> tuple[float, float, dict[str, dict[str, int]]]:
+    """Compute Cohen's kappa coefficient (κ) and confusion matrix between two binary annotators.
+
+    Formula:
+        κ = (p_o - p_e) / (1 - p_e)
+
+    Args:
+        human_labels: Ground truth binary ratings from human auditor (1=positive, 0=negative).
+        judge_labels: Binary ratings emitted by LLM judge.
+
+    Returns:
+        A tuple of (kappa, percent_agreement, confusion_matrix).
+    """
+    n = len(human_labels)
+    if n == 0 or len(judge_labels) != n:
+        return 0.0, 0.0, {"1": {"1": 0, "0": 0}, "0": {"1": 0, "0": 0}}
+
+    h = [1 if x else 0 for x in human_labels]
+    j = [1 if x else 0 for x in judge_labels]
+
+    cm: dict[str, dict[str, int]] = {
+        "1": {"1": 0, "0": 0},
+        "0": {"1": 0, "0": 0},
+    }
+
+    agree_count = 0
+    for human_val, judge_val in zip(h, j, strict=True):
+        cm[str(human_val)][str(judge_val)] += 1
+        if human_val == judge_val:
+            agree_count += 1
+
+    p_o = agree_count / n
+
+    # Marginal probabilities
+    p_human_1 = sum(h) / n
+    p_human_0 = 1.0 - p_human_1
+    p_judge_1 = sum(j) / n
+    p_judge_0 = 1.0 - p_judge_1
+
+    p_e = (p_human_1 * p_judge_1) + (p_human_0 * p_judge_0)
+    kappa = (1.0 if p_o >= 1.0 else 0.0) if p_e >= 1.0 else (p_o - p_e) / (1.0 - p_e)
+    return round(kappa, 4), round(p_o, 4), cm
+
+
+def sample_for_human_annotation(
+    cases: list[GoldenCase],
+    traces: list[PipelineTrace],
+    sample_size: int = 100,
+    seed: int = 42,
+) -> list[dict[str, Any]]:
+    """Sample ~100 diverse evaluation items across the RAG triad for human annotation."""
+    rand = random.Random(seed)
+    items: list[dict[str, Any]] = []
+
+    paired = list(traces)
+    if not paired:
+        return []
+
+    # 1. Sample Context Relevance items (chunks)
+    per_category = max(1, sample_size // 3)
+    chunk_items = []
+    for t in paired:
+        for chunk in t.retrieved_chunks:
+            chunk_items.append(
+                {
+                    "metric": "context_relevance",
+                    "applicant": t.application.applicant_name,
+                    "loan_request": (
+                        f"₹{t.application.amount_requested:,} / "
+                        f"{t.application.tenure_months}m"
+                    ),
+                    "subject_title": chunk.title,
+                    "subject_content": chunk.content[:300],
+                    "human_label": "",
+                    "human_notes": "",
+                }
+            )
+
+    if chunk_items:
+        items.extend(rand.sample(chunk_items, min(per_category, len(chunk_items))))
+
+    # 2. Sample Groundedness items (sentence/claim checks from reasoning)
+    claim_items = []
+    for t in paired:
+        sentences = [s.strip() for s in t.reasoning.split(".") if len(s.strip()) > 15]
+        for s in sentences:
+            claim_items.append(
+                {
+                    "metric": "groundedness",
+                    "applicant": t.application.applicant_name,
+                    "loan_request": f"₹{t.application.amount_requested:,}",
+                    "subject_title": "Reasoning Claim",
+                    "subject_content": s,
+                    "human_label": "",
+                    "human_notes": "",
+                }
+            )
+
+    if claim_items:
+        items.extend(rand.sample(claim_items, min(per_category, len(claim_items))))
+
+    # 3. Sample Answer Relevance items (overall assessment vs application)
+    ans_items = []
+    for t in paired:
+        ans_items.append(
+            {
+                "metric": "answer_relevance",
+                "applicant": t.application.applicant_name,
+                "loan_request": f"₹{t.application.amount_requested:,} ({t.application.purpose})",
+                "subject_title": f"Decision: {t.recommendation.value}",
+                "subject_content": t.reasoning[:300],
+                "human_label": "",
+                "human_notes": "",
+            }
+        )
+
+    if ans_items:
+        items.extend(rand.sample(ans_items, min(per_category, len(ans_items))))
+
+    # Assign stable IDs
+    for idx, item in enumerate(items, 1):
+        item["item_id"] = f"ITEM-{idx:03d}"
+
+    return items
+
+
+def export_annotation_sheet_csv(items: list[dict[str, Any]], path: Path) -> None:
+    """Write annotation items to a CSV file for human labelling."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fields = [
+        "item_id",
+        "metric",
+        "applicant",
+        "loan_request",
+        "subject_title",
+        "subject_content",
+        "human_label",
+        "human_notes",
+    ]
+    with open(path, "w", newline="", encoding="utf-8") as f:
+        writer = csv.DictWriter(f, fieldnames=fields)
+        writer.writeheader()
+        for item in items:
+            writer.writerow({k: item.get(k, "") for k in fields})
+
+
+def load_annotation_sheet_csv(path: Path) -> list[dict[str, Any]]:
+    """Load human annotation items from a CSV file."""
+    if not path.exists():
+        return []
+    with open(path, encoding="utf-8") as f:
+        reader = csv.DictReader(f)
+        return list(reader)
+
+
+def evaluate_split_calibration(
+    labeled_items: list[dict[str, Any]],
+    judge_predictions: dict[str, int],
+    dev_ratio: float = 0.5,
+    seed: int = 42,
+) -> CalibrationReport:
+    """Split labeled items into dev and heldout halves and compute Cohen's kappa per metric."""
+    rand = random.Random(seed)
+
+    # Group by metric
+    by_metric: dict[str, list[dict[str, Any]]] = {}
+    for item in labeled_items:
+        metric = item.get("metric", "unknown")
+        by_metric.setdefault(metric, []).append(item)
+
+    dev_items: list[dict[str, Any]] = []
+    heldout_items: list[dict[str, Any]] = []
+
+    for _m, m_items in by_metric.items():
+        shuffled = list(m_items)
+        rand.shuffle(shuffled)
+        split_idx = int(len(shuffled) * dev_ratio)
+        dev_items.extend(shuffled[:split_idx])
+        heldout_items.extend(shuffled[split_idx:])
+
+    def _calc_stats(subset: list[dict[str, Any]]) -> dict[str, CalibrationMetricStats]:
+        stats_map: dict[str, CalibrationMetricStats] = {}
+        subset_by_m: dict[str, list[dict[str, Any]]] = {}
+        for it in subset:
+            subset_by_m.setdefault(it["metric"], []).append(it)
+
+        for m_name, items_list in subset_by_m.items():
+            h_labels = []
+            j_labels = []
+            for it in items_list:
+                item_id = it.get("item_id", "")
+                raw_h = it.get("human_label", "").strip()
+                if raw_h in ("1", "true", "TRUE", "yes", "YES"):
+                    h_val = 1
+                elif raw_h in ("0", "false", "FALSE", "no", "NO"):
+                    h_val = 0
+                else:
+                    continue  # Unlabeled item
+
+                j_val = judge_predictions.get(item_id, 1)
+                h_labels.append(h_val)
+                j_labels.append(j_val)
+
+            kappa, p_agree, cm = compute_cohens_kappa(h_labels, j_labels)
+            stats_map[m_name] = CalibrationMetricStats(
+                cohens_kappa=kappa,
+                percent_agreement=p_agree,
+                sample_size=len(h_labels),
+                confusion_matrix=cm,
+            )
+        return stats_map
+
+    dev_stats = _calc_stats(dev_items)
+    heldout_stats = _calc_stats(heldout_items)
+
+    return CalibrationReport(dev_stats=dev_stats, heldout_stats=heldout_stats)

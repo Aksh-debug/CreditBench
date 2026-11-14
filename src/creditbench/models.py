@@ -1,5 +1,7 @@
 """Domain models for CreditBench using Pydantic v2."""
 
+from __future__ import annotations
+
 from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Any
@@ -319,4 +321,85 @@ class CaseEvalResult(CamelModel):
     attribution: ErrorAttributionType
     e2e_trace: PipelineTrace
     override_trace: PipelineTrace | None = None
+    triad: RAGTriadResult | None = None
+
+
+class ChunkRelevanceJudgement(CamelModel):
+    """Judge evaluation of an individual retrieved policy chunk."""
+
+    chunk_id: str
+    title: str
+    is_relevant: bool
+    relevance_score: float
+    reasoning: str
+
+
+class ContextRelevanceResult(CamelModel):
+    """Aggregated context relevance across all retrieved chunks for an application."""
+
+    chunk_judgements: list[ChunkRelevanceJudgement]
+    average_relevance: float
+    relevant_chunks_count: int
+    total_chunks: int
+
+
+class ClaimVerification(CamelModel):
+    """Verification of an individual factual statement from the reasoning narrative."""
+
+    claim: str
+    is_supported: bool
+    evidence: str
+
+
+class GroundednessResult(CamelModel):
+    """Evaluation of reasoning claims grounded in policy context or applicant documents."""
+
+    claims: list[ClaimVerification]
+    supported_claims_count: int
+    total_claims_count: int
+    groundedness_score: float
+
+
+class AnswerRelevanceResult(CamelModel):
+    """Evaluation of whether the underwriting assessment addresses the loan application."""
+
+    relevance_score: float
+    is_relevant: bool
+    reasoning: str
+
+
+class RAGTriadResult(CamelModel):
+    """Complete RAG Triad evaluation result for a pipeline execution."""
+
+    context_relevance: ContextRelevanceResult
+    groundedness: GroundednessResult
+    answer_relevance: AnswerRelevanceResult
+    triad_mean_score: float
+
+
+class CalibrationMetricStats(CamelModel):
+    """Calibration agreement statistics between human labels and LLM judge."""
+
+    cohens_kappa: float
+    percent_agreement: float
+    sample_size: int
+    confusion_matrix: dict[str, dict[str, int]]
+
+
+class CalibrationReport(CamelModel):
+    """Split evaluation report comparing dev set vs held-out test set."""
+
+    dev_stats: dict[str, CalibrationMetricStats]
+    heldout_stats: dict[str, CalibrationMetricStats]
+
+
+class BiasProbeResult(CamelModel):
+    """Result of perturbing inputs to measure LLM judge behavioral bias."""
+
+    probe_name: str
+    metric_name: str
+    baseline_score: float
+    perturbed_score: float
+    score_shift: float
+
 
