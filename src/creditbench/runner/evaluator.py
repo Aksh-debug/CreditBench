@@ -61,6 +61,7 @@ class SuiteEvaluator:
         self.sut = sut
         self.cases = cases
         self.eval_with_override = eval_with_override
+        self.errors: list[dict[str, Any]] = []
 
     def estimate_calls(self, limit: int | None = None) -> int:
         """Estimate the number of external calls required."""
@@ -149,6 +150,7 @@ class SuiteEvaluator:
         """Run the evaluation suite over all target cases and compute aggregate metrics."""
         target_cases = self.cases[:limit] if limit is not None else self.cases
         results: list[CaseEvalResult] = []
+        self.errors = []
 
         total_target = len(target_cases)
         logger.info("starting_golden_eval_suite", cases_count=total_target)
@@ -156,21 +158,47 @@ class SuiteEvaluator:
         for i, case in enumerate(target_cases, 1):
             if i % 10 == 0 or i == total_target:
                 logger.info("evaluating_case_progress", current=i, total=total_target)
-            res = await self.evaluate_single_case(case)
-            results.append(res)
+            try:
+                res = await self.evaluate_single_case(case)
+                results.append(res)
+            except Exception as exc:
+                logger.error(
+                    "case_evaluation_failed",
+                    case_id=case.case_id,
+                    error_type=type(exc).__name__,
+                    error_message=str(exc),
+                )
+                self.errors.append(
+                    {
+                        "case_id": case.case_id,
+                        "error_type": type(exc).__name__,
+                        "message": str(exc),
+                    }
+                )
 
-        summary = self.aggregate_metrics(results)
+        summary = self.aggregate_metrics(results, errors=self.errors)
         return results, summary
 
-    def aggregate_metrics(self, results: list[CaseEvalResult]) -> dict[str, Any]:
+    def aggregate_metrics(
+        self,
+        results: list[CaseEvalResult],
+        total_cases: int | None = None,
+        errors: list[dict[str, Any]] | None = None,
+    ) -> dict[str, Any]:
         """Aggregate per-case results into dataset-level statistics with 95% CIs."""
-        n = len(results)
+        errs = errors if errors is not None else getattr(self, "errors", [])
+        num_errors = len(errs)
+        n = total_cases if total_cases is not None else (len(results) + num_errors)
         if n == 0:
             return {}
 
-        # Decision metrics
-        acceptable_acc_list = [1.0 if r.decision.is_acceptable else 0.0 for r in results]
-        strict_acc_list = [1.0 if r.decision.is_strict else 0.0 for r in results]
+        # Decision metrics (errored cases stay in denominator as non-passing)
+        acceptable_acc_list = [1.0 if r.decision.is_acceptable else 0.0 for r in results] + [
+            0.0
+        ] * num_errors
+        strict_acc_list = [1.0 if r.decision.is_strict else 0.0 for r in results] + [
+            0.0
+        ] * num_errors
 
         acc_low, acc_high = bootstrap_confidence_interval(acceptable_acc_list)
         strict_low, strict_high = bootstrap_confidence_interval(strict_acc_list)
@@ -207,8 +235,10 @@ class SuiteEvaluator:
         cm_pairs = [(r.decision.strictest, r.decision.predicted) for r in results]
         confusion_matrix = compute_confusion_matrix(cm_pairs)
 
-        # Extraction metrics
-        overall_ext_list = [1.0 if r.extraction.all_matched else 0.0 for r in results]
+        # Extraction metrics (errored cases stay in denominator as non-passing)
+        overall_ext_list = [1.0 if r.extraction.all_matched else 0.0 for r in results] + [
+            0.0
+        ] * num_errors
         ext_low, ext_high = bootstrap_confidence_interval(overall_ext_list)
 
         field_matches = {
@@ -224,11 +254,11 @@ class SuiteEvaluator:
             "credit_score": sum(1 for r in results if r.extraction.credit_score_match) / n,
         }
 
-        # Retrieval metrics
-        recall_list = [r.retrieval.recall_at_k for r in results]
-        prec_list = [r.retrieval.precision_at_k for r in results]
-        mrr_list = [r.retrieval.mrr for r in results]
-        hit_list = [1.0 if r.retrieval.hit else 0.0 for r in results]
+        # Retrieval metrics (errored cases stay in denominator as non-passing)
+        recall_list = [r.retrieval.recall_at_k for r in results] + [0.0] * num_errors
+        prec_list = [r.retrieval.precision_at_k for r in results] + [0.0] * num_errors
+        mrr_list = [r.retrieval.mrr for r in results] + [0.0] * num_errors
+        hit_list = [1.0 if r.retrieval.hit else 0.0 for r in results] + [0.0] * num_errors
 
         recall_mean = sum(recall_list) / n
         prec_mean = sum(prec_list) / n
@@ -238,11 +268,11 @@ class SuiteEvaluator:
         rec_low, rec_high = bootstrap_confidence_interval(recall_list)
         mrr_low, mrr_high = bootstrap_confidence_interval(mrr_list)
 
-        # Citation metrics
+        # Citation metrics (errored cases stay in denominator as non-passing)
         grounded_citation_share = sum(r.citation.grounded_rate for r in results) / n
         gold_citation_share = sum(r.citation.gold_rate for r in results) / n
 
-        # Arithmetic metrics
+        # Arithmetic metrics (errored cases stay in denominator as non-passing)
         emi_match_share = sum(1 for r in results if r.arithmetic.emi_match) / n
         foir_match_share = sum(1 for r in results if r.arithmetic.foir_match) / n
 
@@ -256,7 +286,7 @@ class SuiteEvaluator:
         for r in results:
             attribution_counts[r.attribution.value] += 1
 
-        # Latencies
+        # Latencies (computed over successful runs)
         ext_latencies = [r.e2e_trace.latencies.extraction_ms for r in results]
         ret_latencies = [r.e2e_trace.latencies.retrieval_ms for r in results]
         ass_latencies = [r.e2e_trace.latencies.assessment_ms for r in results]
@@ -273,7 +303,7 @@ class SuiteEvaluator:
             "total_p95_ms": round(_percentile(tot_latencies, 95)),
         }
 
-        # Token usage
+        # Token usage (computed over successful runs)
         prompt_tokens = sum(
             r.e2e_trace.token_usage.prompt_tokens
             for r in results
@@ -292,6 +322,8 @@ class SuiteEvaluator:
 
         return {
             "total_cases": n,
+            "errored_cases": num_errors,
+            "errors": errs,
             "decision": {
                 "acceptable_accuracy": round(sum(acceptable_acc_list) / n, 4),
                 "acceptable_accuracy_ci": ConfidenceInterval(

@@ -143,6 +143,27 @@ class MockSUT(SystemUnderTest):
         return True
 
 
+class FailingMockSUT(SystemUnderTest):
+    """Mock System Under Test that fails on chosen case IDs."""
+
+    def __init__(self, trace: PipelineTrace, failing_applicant_names: set[str]) -> None:
+        self.trace = trace
+        self.failing_applicant_names = failing_applicant_names
+
+    async def run_pipeline(self, input_data: PipelineInput) -> PipelineTrace:
+        if input_data.application.applicant_name in self.failing_applicant_names:
+            raise RuntimeError(
+                f"Connection timeout for applicant: {input_data.application.applicant_name}"
+            )
+        return self.trace
+
+    async def get_policy_chunks(self) -> list[PolicyChunkSummary]:
+        return []
+
+    async def ping(self) -> bool:
+        return True
+
+
 @pytest.mark.asyncio
 async def test_suite_evaluator_execution() -> None:
     case = _make_mock_case("CASE-0001")
@@ -169,6 +190,55 @@ async def test_suite_evaluator_execution() -> None:
     assert summary["decision"]["acceptable_accuracy"] == 1.0
     assert summary["extraction"]["overall_accuracy"] == 1.0
     assert summary["retrieval"]["hit_rate"] == 1.0
+
+
+@pytest.mark.asyncio
+async def test_suite_evaluator_handles_failing_cases() -> None:
+    cases = []
+    for i in range(1, 6):
+        c = _make_mock_case(f"CASE-000{i}")
+        c.application.applicant_name = f"Applicant {i}"
+        cases.append(c)
+
+    # 2 cases fail, 3 cases succeed
+    failing_names = {"Applicant 2", "Applicant 4"}
+    trace = _make_mock_trace(Recommendation.APPROVE)
+    sut = FailingMockSUT(trace, failing_applicant_names=failing_names)
+
+    evaluator = SuiteEvaluator(sut=sut, cases=cases, eval_with_override=True)
+    results, summary = await evaluator.run_suite()
+
+    # 1. Run completes without throwing unhandled exceptions
+    assert len(results) == 3
+    assert len(evaluator.errors) == 2
+
+    # 2. Reports 2 errored cases with case id, error type, and message
+    assert summary["errored_cases"] == 2
+    assert summary["total_cases"] == 5
+    assert len(summary["errors"]) == 2
+    error_case_ids = {e["case_id"] for e in summary["errors"]}
+    assert error_case_ids == {"CASE-0002", "CASE-0004"}
+    assert all(e["error_type"] == "RuntimeError" for e in summary["errors"])
+
+    # 3. Scores accuracy out of 5 (3 successful approvals out of 5 total = 0.60)
+    assert summary["decision"]["acceptable_accuracy"] == 0.60
+    assert summary["decision"]["strict_accuracy"] == 0.60
+    assert summary["extraction"]["overall_accuracy"] == 0.60
+
+    # 4. Metadata erroredCases has true count
+    metadata = RunMetadata(
+        run_id="test-run-partial-failure",
+        total_cases=len(cases),
+        passed_cases=summary["attribution"]["counts"]["no_error"],
+        failed_cases=len(cases) - summary["attribution"]["counts"]["no_error"],
+        errored_cases=len(evaluator.errors),
+    )
+    assert metadata.errored_cases == 2
+    assert metadata.model_dump(by_alias=True)["erroredCases"] == 2
+
+    # 5. Report shows errored count
+    report_md = generate_markdown_report(metadata, summary)
+    assert "- **Errored Cases**: 2" in report_md
 
 
 def test_markdown_report_generation(tmp_path: Path) -> None:

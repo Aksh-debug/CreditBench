@@ -341,6 +341,10 @@ def run_golden(
                 results[0].e2e_trace.config_fingerprint if results else "unmodified-baseline"
             )
 
+            num_errored = len(evaluator.errors)
+            total_eval_cases = len(results) + num_errored
+            passed_cases = summary.get("attribution", {}).get("counts", {}).get("no_error", 0)
+
             metadata = RunMetadata(
                 run_id=run_id,
                 timestamp=datetime.now(UTC),
@@ -348,10 +352,10 @@ def run_golden(
                 creditbench_git_sha=get_git_sha(settings.runs_dir.parent),
                 config_fingerprint=config_fp,
                 random_seed=42,
-                total_cases=len(results),
-                passed_cases=summary.get("attribution", {}).get("counts", {}).get("no_error", 0),
-                failed_cases=len(results)
-                - summary.get("attribution", {}).get("counts", {}).get("no_error", 0),
+                total_cases=total_eval_cases,
+                passed_cases=passed_cases,
+                failed_cases=total_eval_cases - passed_cases,
+                errored_cases=num_errored,
             )
 
             # 4. Generate Markdown and HTML reports
@@ -360,6 +364,7 @@ def run_golden(
             record = RunRecord(
                 metadata=metadata,
                 traces=[r.e2e_trace for r in results],
+                errors=evaluator.errors,
                 summary=summary,
                 case_results=[r.model_dump(by_alias=True, mode="json") for r in results],
             )

@@ -35,6 +35,9 @@ def generate_markdown_report(metadata: RunMetadata, summary: dict[str, Any]) -> 
         f"# CreditBench Benchmark Evaluation Report — `{metadata.run_id}`\n",
         f"- **Timestamp**: {metadata.timestamp.isoformat()}",
         f"- **Evaluated Cases**: {total_cases}",
+        f"- **Errored Cases**: {metadata.errored_cases}",
+        f"- **Passed Cases**: {metadata.passed_cases}",
+        f"- **Failed Cases**: {metadata.failed_cases}",
         f"- **CreditSense Git SHA**: `{metadata.creditsense_git_sha[:8]}`",
         f"- **CreditBench Git SHA**: `{metadata.creditbench_git_sha[:8]}`",
         f"- **Config Fingerprint**: `{metadata.config_fingerprint}`",
@@ -316,6 +319,7 @@ def generate_html_report(record: RunRecord) -> str:
     date_str = meta.timestamp.strftime("%Y-%m-%d %H:%M:%S UTC")
     base_sha = meta.creditsense_git_sha[:8]
     bench_sha = meta.creditbench_git_sha[:8]
+    errored_color = "#ef4444" if meta.errored_cases > 0 else "inherit"
 
     return f"""<!DOCTYPE html>
 <html lang="en">
@@ -333,6 +337,8 @@ def generate_html_report(record: RunRecord) -> str:
         <div>CreditSense: <code>{base_sha}</code></div>
         <div>CreditBench: <code>{bench_sha}</code></div>
         <div>Evaluated Cases: <strong>{meta.total_cases}</strong></div>
+        <div>Errored Cases: <strong style="color: {errored_color};">
+            {meta.errored_cases}</strong></div>
         <div>Config Fingerprint: <code>{html.escape(meta.config_fingerprint)}</code></div>
     </div>
 
