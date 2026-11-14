@@ -165,6 +165,58 @@ class RunMetadata(CamelModel):
     errored_cases: int = 0
 
 
+class CaseCategory(StrEnum):
+    """Stratification categories for benchmark cases."""
+
+    CLEAR_APPROVE = "clear_approve"
+    CLEAR_DECLINE = "clear_decline"
+    REVIEW = "review"
+    BOUNDARY = "boundary"
+    MISSING_DATA = "missing_data"
+    CONFLICTING_DOCUMENTS = "conflicting_documents"
+
+
+class CaseDifficulty(StrEnum):
+    """Evaluation case difficulty rating."""
+
+    EASY = "easy"
+    MEDIUM = "medium"
+    HARD = "hard"
+
+
+class OracleResult(CamelModel):
+    """Deterministic policy assessment evaluation outcome."""
+
+    proposed_emi: int
+    foir: float | None
+    triggered_clause_ids: list[str]
+    recommendation: Recommendation
+    acceptable_recommendations: list[Recommendation]
+    strictest_recommendation: Recommendation
+    rationale: list[str] = Field(default_factory=list)
+
+
+class GoldenCase(CamelModel):
+    """Ground-truth evaluation benchmark case."""
+
+    case_id: str = Field(..., description="Unique case identifier (e.g. GOLD-001)")
+    application: ApplicationData
+    documents: list[DocumentData] = Field(default_factory=list)
+    gold_extracted: ExtractedData
+    gold_clause_ids: list[str] = Field(
+        default_factory=list, description="Ground truth policy clauses applicable to this case"
+    )
+    acceptable_recommendations: list[Recommendation] = Field(
+        ..., description="Set of permissible advisory recommendations"
+    )
+    strictest_recommendation: Recommendation = Field(
+        ..., description="The strictest valid underwriting outcome"
+    )
+    category: CaseCategory = Field(..., description="Stratum category")
+    difficulty: CaseDifficulty = Field(..., description="Difficulty rating")
+    notes: str = Field(default="", description="Human audit or edge-case context")
+
+
 class RunRecord(CamelModel):
     """A complete persisted benchmark run."""
 

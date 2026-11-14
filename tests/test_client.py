@@ -102,8 +102,8 @@ def mock_trace_dict() -> dict[str, Any]:
 
 @respx.mock
 async def test_ping_success(test_settings: Settings) -> None:
-    respx.get("http://mock-creditsense.test/api/eval/policy").mock(
-        return_value=Response(200, json={"chunks": []})
+    respx.get("http://mock-creditsense.test/api/eval").mock(
+        return_value=Response(200, json={"status": "ok"})
     )
     async with CreditSenseHttpClient(settings=test_settings) as client:
         assert await client.ping() is True
@@ -111,6 +111,9 @@ async def test_ping_success(test_settings: Settings) -> None:
 
 @respx.mock
 async def test_ping_failure(test_settings: Settings) -> None:
+    respx.get("http://mock-creditsense.test/api/eval").mock(
+        return_value=Response(500, json={"error": "Internal Server Error"})
+    )
     respx.get("http://mock-creditsense.test/api/eval/policy").mock(
         return_value=Response(401, json={"error": "Unauthorized"})
     )

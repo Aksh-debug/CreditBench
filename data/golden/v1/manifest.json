@@ -1,0 +1,19 @@
+{
+  "version": "v1",
+  "contentSha256": "719a9dc6d92fe9c5380f411a7e98c3bbbebe803055e6431e1993e0b337b6f7bc",
+  "totalCases": 250,
+  "generatorSeed": 42,
+  "stratumDistribution": {
+    "clear_approve": 60,
+    "clear_decline": 60,
+    "review": 50,
+    "boundary": 40,
+    "missing_data": 20,
+    "conflicting_documents": 20
+  },
+  "recommendationDistribution": {
+    "APPROVE": 109,
+    "DECLINE": 71,
+    "REVIEW": 70
+  }
+}

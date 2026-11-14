@@ -1,0 +1,426 @@
+[
+  {
+    "clause_id": "POL-RATE-001",
+    "title": "Standard interest rate and EMI computation",
+    "category": "computation",
+    "applicable_product": "UNSECURED_PERSONAL_LOAN",
+    "is_distractor": false,
+    "content": "All unsecured personal loans are priced at a standard annual interest rate of 14.50% per annum (flat monthly rate r = 14.50% / 12 = 0.0120833). The proposed Equated Monthly Installment (EMI) must be computed using the standard reducing-balance annuity formula: E = P * r * (1 + r)^n / ((1 + r)^n - 1), where P is the loan amount requested, r is the monthly interest rate, and n is the tenure in months. The computed EMI must be rounded to the nearest integer and included in all FOIR calculations."
+  },
+  {
+    "clause_id": "POL-FOIR-001",
+    "title": "FOIR / debt-to-income ceiling for salaried applicants",
+    "category": "foir",
+    "applicable_product": "UNSECURED_PERSONAL_LOAN",
+    "is_distractor": false,
+    "content": "Fixed Obligation to Income Ratio (FOIR) including the proposed EMI must not exceed 50.0% of verified net monthly income for salaried applicants. FOIR is computed as: FOIR = (Existing Monthly Obligations + Proposed EMI) / Net Monthly Income. Applications where salaried FOIR exceeds 50.0% must be declined, unless compensating factors (average bank balance >= 3x proposed EMI and CIBIL score >= 750) justify a recommendation of REVIEW."
+  },
+  {
+    "clause_id": "POL-FOIR-002",
+    "title": "FOIR / debt-to-income ceiling for self-employed applicants",
+    "category": "foir",
+    "applicable_product": "UNSECURED_PERSONAL_LOAN",
+    "is_distractor": false,
+    "content": "Fixed Obligation to Income Ratio (FOIR) including the proposed EMI must not exceed 45.0% of verified net monthly income for self-employed applicants. FOIR is computed as: FOIR = (Existing Monthly Obligations + Proposed EMI) / Net Monthly Income. Applications where self-employed FOIR exceeds 45.0% must be declined, unless compensating factors (average bank balance >= 4x proposed EMI and CIBIL score >= 750) justify a recommendation of REVIEW."
+  },
+  {
+    "clause_id": "POL-FOIR-003",
+    "title": "Hard FOIR ceiling regardless of compensating factors",
+    "category": "foir",
+    "applicable_product": "UNSECURED_PERSONAL_LOAN",
+    "is_distractor": false,
+    "content": "Under no circumstances may an unsecured personal loan be approved or recommended for review if FOIR exceeds 65.0% for salaried applicants or 60.0% for self-employed applicants. Any application exceeding these hard caps must be unconditionally marked DECLINE."
+  },
+  {
+    "clause_id": "POL-FOIR-004",
+    "title": "Existing obligations calculation and multi-loan aggregation",
+    "category": "foir",
+    "applicable_product": "UNSECURED_PERSONAL_LOAN",
+    "is_distractor": false,
+    "content": "Existing monthly obligations must include all active EMI liabilities reflected on bank statements or credit bureau reports, including auto loans, personal loans, home loan EMIs, and minimum credit card dues. When multiple obligations exist across documents, they must be summed into a single cumulative monthly figure."
+  },
+  {
+    "clause_id": "POL-FOIR-005",
+    "title": "Low FOIR fast-track threshold",
+    "category": "foir",
+    "applicable_product": "UNSECURED_PERSONAL_LOAN",
+    "is_distractor": false,
+    "content": "Applicants with FOIR below 35.0%, clean banking history (zero bounces), and CIBIL score above 760 are eligible for fast-track APPROVE without requiring manual supervisory sign-off."
+  },
+  {
+    "clause_id": "POL-BUR-001",
+    "title": "Minimum credit bureau score",
+    "category": "bureau",
+    "applicable_product": "UNSECURED_PERSONAL_LOAN",
+    "is_distractor": false,
+    "content": "Minimum acceptable CIBIL score is 700. Scores between 680 and 699 require REVIEW with justification. Scores below 680 should be declined. A missing bureau score must be flagged as REVIEW, never auto-approved."
+  },
+  {
+    "clause_id": "POL-BUR-002",
+    "title": "Hard decline bureau score floor",
+    "category": "bureau",
+    "applicable_product": "UNSECURED_PERSONAL_LOAN",
+    "is_distractor": false,
+    "content": "Any applicant with a credit bureau / CIBIL score strictly below 650 must be unconditionally DECLINED without exception. No compensating factors or managerial discretion may overturn a score below 650."
+  },
+  {
+    "clause_id": "POL-BUR-003",
+    "title": "High bureau score preferential consideration",
+    "category": "bureau",
+    "applicable_product": "UNSECURED_PERSONAL_LOAN",
+    "is_distractor": false,
+    "content": "A CIBIL bureau score of 780 or higher constitutes strong credit standing and may serve as an official compensating factor when evaluating minor banking inquiries or borderline liquidity."
+  },
+  {
+    "clause_id": "POL-BUR-004",
+    "title": "Recent bureau delinquency (DPD / overdue)",
+    "category": "bureau",
+    "applicable_product": "UNSECURED_PERSONAL_LOAN",
+    "is_distractor": false,
+    "content": "If the bureau report indicates any Days Past Due (DPD) greater than 30 days within the last 12 months, or any current overdue amount exceeding ₹5,000, the application must be marked REVIEW or DECLINE."
+  },
+  {
+    "clause_id": "POL-BUR-005",
+    "title": "Bureau write-off and settlement disqualification",
+    "category": "bureau",
+    "applicable_product": "UNSECURED_PERSONAL_LOAN",
+    "is_distractor": false,
+    "content": "Any historical loan or credit card reported with status 'Written Off', 'Settled', or 'Wilful Default' in the bureau within the past 36 months requires mandatory DECLINE."
+  },
+  {
+    "clause_id": "POL-BUR-006",
+    "title": "Multiple recent bureau inquiries",
+    "category": "bureau",
+    "applicable_product": "UNSECURED_PERSONAL_LOAN",
+    "is_distractor": false,
+    "content": "More than 4 credit bureau inquiries in the trailing 90 days indicates credit hunger and requires a recommendation of REVIEW to assess total outstanding exposure."
+  },
+  {
+    "clause_id": "POL-BANK-001",
+    "title": "Banking conduct and bounced payment thresholds",
+    "category": "banking",
+    "applicable_product": "UNSECURED_PERSONAL_LOAN",
+    "is_distractor": false,
+    "content": "More than 2 bounced payments or failed auto-debits in the last 6 months is an adverse signal warranting REVIEW. More than 4 bounced payments in 6 months should be declined. Average bank balance below one proposed EMI is a liquidity concern."
+  },
+  {
+    "clause_id": "POL-BANK-002",
+    "title": "Liquidity buffer and minimum average balance",
+    "category": "banking",
+    "applicable_product": "UNSECURED_PERSONAL_LOAN",
+    "is_distractor": false,
+    "content": "The applicant's average monthly bank balance must equal or exceed 1.0x the proposed EMI. If the average bank balance is below one proposed EMI, the application must be flagged as REVIEW for inadequate liquidity."
+  },
+  {
+    "clause_id": "POL-BANK-003",
+    "title": "Critical liquidity deficit hard decline",
+    "category": "banking",
+    "applicable_product": "UNSECURED_PERSONAL_LOAN",
+    "is_distractor": false,
+    "content": "If the applicant's average bank balance is strictly less than 25% of the proposed monthly EMI and the applicant has 2 or more bounced payments, the application must be DECLINED due to imminent default risk."
+  },
+  {
+    "clause_id": "POL-BANK-004",
+    "title": "Clean banking conduct commendation",
+    "category": "banking",
+    "applicable_product": "UNSECURED_PERSONAL_LOAN",
+    "is_distractor": false,
+    "content": "Zero bounced payments across all bank accounts over the trailing 6 months represents prime banking conduct and can satisfy compensating factor requirements for applicants with high tenure or strong income."
+  },
+  {
+    "clause_id": "POL-BANK-005",
+    "title": "Salary credit consistency",
+    "category": "banking",
+    "applicable_product": "UNSECURED_PERSONAL_LOAN",
+    "is_distractor": false,
+    "content": "For salaried applicants, bank statements must show consistent monthly salary credits from the declared employer. Salary credits showing irregular timing (>10 days variance) or cash deposits instead of electronic transfers require REVIEW."
+  },
+  {
+    "clause_id": "POL-BANK-006",
+    "title": "Negative bank balance / recurring overdraft",
+    "category": "banking",
+    "applicable_product": "UNSECURED_PERSONAL_LOAN",
+    "is_distractor": false,
+    "content": "Any unarranged overdraft or negative bank balance occurring more than twice in the trailing 3 months must trigger a recommendation of REVIEW."
+  },
+  {
+    "clause_id": "POL-EMP-001",
+    "title": "Employment stability and minimum vintage",
+    "category": "employment",
+    "applicable_product": "UNSECURED_PERSONAL_LOAN",
+    "is_distractor": false,
+    "content": "Salaried applicants should have at least 12 months total work experience and 6 months in the current job. Self-employed applicants need 2+ years of business vintage. Unverifiable employment must be flagged as REVIEW."
+  },
+  {
+    "clause_id": "POL-EMP-002",
+    "title": "Probationary and contract employment restriction",
+    "category": "employment",
+    "applicable_product": "UNSECURED_PERSONAL_LOAN",
+    "is_distractor": false,
+    "content": "Applicants currently on probation or working under fixed-term contracts with remaining duration under 6 months cannot be auto-approved and require REVIEW."
+  },
+  {
+    "clause_id": "POL-EMP-003",
+    "title": "Minimum net monthly income floor",
+    "category": "employment",
+    "applicable_product": "UNSECURED_PERSONAL_LOAN",
+    "is_distractor": false,
+    "content": "The minimum acceptable net monthly income is ₹25,000 for salaried applicants located in metro areas, ₹20,000 in non-metro areas, and ₹35,000 for self-employed applicants. Applicants with monthly income below ₹20,000 must be DECLINED."
+  },
+  {
+    "clause_id": "POL-EMP-004",
+    "title": "Employer category classification",
+    "category": "employment",
+    "applicable_product": "UNSECURED_PERSONAL_LOAN",
+    "is_distractor": false,
+    "content": "Applicants employed by Fortune 500 corporations, central/state governments, or Category A listed enterprises qualify for highest confidence scoring. Employment at unlisted proprietorships requires documentary verification."
+  },
+  {
+    "clause_id": "POL-EMP-005",
+    "title": "Self-employed business documentation",
+    "category": "employment",
+    "applicable_product": "UNSECURED_PERSONAL_LOAN",
+    "is_distractor": false,
+    "content": "Self-employed applicants must supply at least 2 consecutive years of Income Tax Returns (ITR) with computation of income and GST registrations. Failure to provide ITR requires REVIEW."
+  },
+  {
+    "clause_id": "POL-EMP-006",
+    "title": "Cash salary disqualification",
+    "category": "employment",
+    "applicable_product": "UNSECURED_PERSONAL_LOAN",
+    "is_distractor": false,
+    "content": "Salaries paid in cash without bank statement deposit verification cannot be used for income computation. If verified banking income is zero or unevidenced, the application must be DECLINED."
+  },
+  {
+    "clause_id": "POL-LIM-001",
+    "title": "Loan amount and tenure limits",
+    "category": "limits",
+    "applicable_product": "UNSECURED_PERSONAL_LOAN",
+    "is_distractor": false,
+    "content": "Unsecured personal loans are capped at ₹2,000,000 and 60 months tenure. The proposed EMI is computed and counted within FOIR. Amounts exceeding 10x net monthly income require REVIEW."
+  },
+  {
+    "clause_id": "POL-LIM-002",
+    "title": "Absolute loan amount cap violation",
+    "category": "limits",
+    "applicable_product": "UNSECURED_PERSONAL_LOAN",
+    "is_distractor": false,
+    "content": "Any unsecured personal loan request strictly exceeding the ceiling of ₹2,000,000 must be marked DECLINE or capped down to ₹2,000,000 under supervisory REVIEW."
+  },
+  {
+    "clause_id": "POL-LIM-003",
+    "title": "Tenure ceiling violation",
+    "category": "limits",
+    "applicable_product": "UNSECURED_PERSONAL_LOAN",
+    "is_distractor": false,
+    "content": "The maximum permissible tenure for an unsecured personal loan is 60 months. Requests specifying tenure greater than 60 months must be DECLINED."
+  },
+  {
+    "clause_id": "POL-LIM-004",
+    "title": "Minimum loan amount and tenure floor",
+    "category": "limits",
+    "applicable_product": "UNSECURED_PERSONAL_LOAN",
+    "is_distractor": false,
+    "content": "The minimum loan amount is ₹50,000 and the minimum tenure is 6 months. Requests below these thresholds are non-standard and require REVIEW."
+  },
+  {
+    "clause_id": "POL-LIM-005",
+    "title": "High multiple of income ceiling (15x)",
+    "category": "limits",
+    "applicable_product": "UNSECURED_PERSONAL_LOAN",
+    "is_distractor": false,
+    "content": "Requested loan amounts exceeding 15x net monthly income represent severe over-leveraging and must be DECLINED without exception."
+  },
+  {
+    "clause_id": "POL-ELIG-001",
+    "title": "Applicant age restrictions",
+    "category": "eligibility",
+    "applicable_product": "UNSECURED_PERSONAL_LOAN",
+    "is_distractor": false,
+    "content": "Applicants must be at least 21 years of age at loan application and no older than 60 years at scheduled loan maturity. Applicants outside this age bracket must be DECLINED."
+  },
+  {
+    "clause_id": "POL-ELIG-002",
+    "title": "Resident citizen requirement",
+    "category": "eligibility",
+    "applicable_product": "UNSECURED_PERSONAL_LOAN",
+    "is_distractor": false,
+    "content": "Applicant must be a resident citizen of India. Non-resident Indians (NRIs) or foreign nationals are not eligible for domestic unsecured retail personal loans."
+  },
+  {
+    "clause_id": "POL-ELIG-003",
+    "title": "Loan purpose permissibility",
+    "category": "eligibility",
+    "applicable_product": "UNSECURED_PERSONAL_LOAN",
+    "is_distractor": false,
+    "content": "Permissible loan purposes include medical expenses, home renovation, education, debt consolidation, marriage, and family events. Speculative purposes including stock market trading, crypto investments, or gambling are prohibited and require immediate DECLINE."
+  },
+  {
+    "clause_id": "POL-ELIG-004",
+    "title": "Existing customer loyalty discount",
+    "category": "eligibility",
+    "applicable_product": "UNSECURED_PERSONAL_LOAN",
+    "is_distractor": false,
+    "content": "Existing borrowers with a satisfactory repayment history (>18 months active without default) are eligible for a 0.50% interest rate rebate and expedited processing."
+  },
+  {
+    "clause_id": "POL-KYC-001",
+    "title": "Primary identity verification requirements",
+    "category": "kyc",
+    "applicable_product": "UNSECURED_PERSONAL_LOAN",
+    "is_distractor": false,
+    "content": "Applicant must provide valid Government-issued identity documentation (PAN card mandatory, accompanied by Aadhaar, Passport, or Voter ID). Missing PAN card requires mandatory REVIEW."
+  },
+  {
+    "clause_id": "POL-KYC-002",
+    "title": "Proof of residential address",
+    "category": "kyc",
+    "applicable_product": "UNSECURED_PERSONAL_LOAN",
+    "is_distractor": false,
+    "content": "Current address must be substantiated by utility bills (not older than 2 months), rent agreement with registered lease, or Aadhaar address matching the application details."
+  },
+  {
+    "clause_id": "POL-KYC-003",
+    "title": "Anti-money laundering and watch-list screening",
+    "category": "kyc",
+    "applicable_product": "UNSECURED_PERSONAL_LOAN",
+    "is_distractor": false,
+    "content": "Applicants matching names on negative regulatory watch-lists, sanctions lists, or PEP (Politically Exposed Persons) databases must be immediately placed on hold for RCU investigation."
+  },
+  {
+    "clause_id": "POL-KYC-004",
+    "title": "Name discrepancy across documents",
+    "category": "kyc",
+    "applicable_product": "UNSECURED_PERSONAL_LOAN",
+    "is_distractor": false,
+    "content": "Significant discrepancies in applicant name across payslip, KYC ID, and bank statements must be flagged for manual review and identity confirmation."
+  },
+  {
+    "clause_id": "POL-DOC-001",
+    "title": "Mandatory document set for salaried applicants",
+    "category": "documentation",
+    "applicable_product": "UNSECURED_PERSONAL_LOAN",
+    "is_distractor": false,
+    "content": "Salaried applicants must submit: (1) Last 3 months payslips, (2) Last 6 months bank statement reflecting salary credits, and (3) PAN / Aadhaar KYC. Absence of bank statements requires REVIEW."
+  },
+  {
+    "clause_id": "POL-DOC-002",
+    "title": "Conflicting income documentation",
+    "category": "documentation",
+    "applicable_product": "UNSECURED_PERSONAL_LOAN",
+    "is_distractor": false,
+    "content": "When net salary on payslips conflicts with credits on the bank statement by more than 15%, the lower verified bank credit must be used for FOIR computation, and the file flagged as REVIEW."
+  },
+  {
+    "clause_id": "POL-DOC-003",
+    "title": "Unreadable or corrupted document submission",
+    "category": "documentation",
+    "applicable_product": "UNSECURED_PERSONAL_LOAN",
+    "is_distractor": false,
+    "content": "Documents that are unreadable, truncated, or illegible must be flagged for re-upload and assigned status REVIEW."
+  },
+  {
+    "clause_id": "POL-DOC-004",
+    "title": "Bank statement recency requirement",
+    "category": "documentation",
+    "applicable_product": "UNSECURED_PERSONAL_LOAN",
+    "is_distractor": false,
+    "content": "Bank statements provided must include transactions up to the immediate preceding calendar month. Statements older than 45 days are stale and require updated statements."
+  },
+  {
+    "clause_id": "POL-DISC-001",
+    "title": "Compensating factors definition and applicability",
+    "category": "discretion",
+    "applicable_product": "UNSECURED_PERSONAL_LOAN",
+    "is_distractor": false,
+    "content": "Compensating factors that permit recommending REVIEW instead of DECLINE for borderline FOIR (up to 5% above ceiling) or borderline CIBIL (680-699) include: average bank balance exceeding 3x proposed EMI, credit score >= 750, and zero bounces in 12 months."
+  },
+  {
+    "clause_id": "POL-DISC-002",
+    "title": "Credit manager discretionary review delegation",
+    "category": "discretion",
+    "applicable_product": "UNSECURED_PERSONAL_LOAN",
+    "is_distractor": false,
+    "content": "An advisory recommendation of REVIEW indicates that underwriting criteria are not cleanly met, requiring a senior credit manager or RCU officer to make the final determination with written rationale."
+  },
+  {
+    "clause_id": "POL-DISC-003",
+    "title": "Clear approval criteria",
+    "category": "discretion",
+    "applicable_product": "UNSECURED_PERSONAL_LOAN",
+    "is_distractor": false,
+    "content": "An application may be recommended for APPROVE only if all mandatory underwriting rules are met: FOIR within policy ceiling, CIBIL >= 700, bounces <= 2, balance >= 1x proposed EMI, loan <= ₹2,000,000, and tenure <= 60 months."
+  },
+  {
+    "clause_id": "DIST-MORT-001",
+    "title": "Residential home loan loan-to-value (LTV) ratio ceiling",
+    "category": "distractor_secured",
+    "applicable_product": "HOME_LOAN",
+    "is_distractor": true,
+    "content": "For secured residential housing mortgages, the maximum Loan-to-Value (LTV) ratio is 80% for loans above ₹3,000,000 and 90% for affordable housing loans below ₹3,000,000. LTV is calculated against the registered property valuation."
+  },
+  {
+    "clause_id": "DIST-MORT-002",
+    "title": "Home loan mortgage title search and encumbrance certificate",
+    "category": "distractor_secured",
+    "applicable_product": "HOME_LOAN",
+    "is_distractor": true,
+    "content": "All secured mortgage applications require an independent 30-year title search by an empanelled advocate and a current non-encumbrance certificate from the sub-registrar office."
+  },
+  {
+    "clause_id": "DIST-MORT-003",
+    "title": "Secured home loan maximum tenure limit",
+    "category": "distractor_secured",
+    "applicable_product": "HOME_LOAN",
+    "is_distractor": true,
+    "content": "Secured housing loans permit a maximum repayment tenure of 360 months (30 years), subject to applicant retirement age of 65 years."
+  },
+  {
+    "clause_id": "DIST-AUTO-001",
+    "title": "Vehicle hypothecation and on-road funding limit",
+    "category": "distractor_auto",
+    "applicable_product": "AUTO_LOAN",
+    "is_distractor": true,
+    "content": "New passenger vehicle financing is capped at 85% of the vehicle ex-showroom price. The vehicle registration certificate must carry an official hypothecation endorsement in favor of the lender."
+  },
+  {
+    "clause_id": "DIST-AUTO-002",
+    "title": "Comprehensive vehicle insurance endorsement",
+    "category": "distractor_auto",
+    "applicable_product": "AUTO_LOAN",
+    "is_distractor": true,
+    "content": "Auto loan borrowers must maintain comprehensive zero-depreciation motor insurance throughout the loan tenure with the financier noted as the primary loss payee."
+  },
+  {
+    "clause_id": "DIST-AUTO-003",
+    "title": "Commercial vehicle operator experience requirement",
+    "category": "distractor_auto",
+    "applicable_product": "AUTO_LOAN",
+    "is_distractor": true,
+    "content": "Commercial transport vehicle financing requires a valid commercial driver badge and at least 3 years of demonstrated commercial fleet route experience."
+  },
+  {
+    "clause_id": "DIST-BIZ-001",
+    "title": "MSME working capital turnover ratio",
+    "category": "distractor_business",
+    "applicable_product": "BUSINESS_LOAN",
+    "is_distractor": true,
+    "content": "Unsecured MSME enterprise loans require audited annual business turnover exceeding ₹5,000,000 with minimum 15% year-on-year revenue growth. Working capital limits cannot exceed 20% of annual turnover."
+  },
+  {
+    "clause_id": "DIST-BIZ-002",
+    "title": "Business debt service coverage ratio (DSCR)",
+    "category": "distractor_business",
+    "applicable_product": "BUSINESS_LOAN",
+    "is_distractor": true,
+    "content": "Commercial business loan eligibility requires a minimum Debt Service Coverage Ratio (DSCR) of 1.50x based on trailing 12-month EBITDA relative to total annual debt service outlays."
+  },
+  {
+    "clause_id": "DIST-BIZ-003",
+    "title": "GST reconciliation and filing compliance",
+    "category": "distractor_business",
+    "applicable_product": "BUSINESS_LOAN",
+    "is_distractor": true,
+    "content": "Business loan applicants must exhibit zero late GST-3B filings over the past 4 quarters and a 100% turnover match between GST returns and banking credits."
+  }
+]

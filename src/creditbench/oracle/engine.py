@@ -1,0 +1,165 @@
+"""Deterministic credit policy oracle."""
+
+from creditbench.models import (
+    ApplicationData,
+    ExtractedData,
+    OracleResult,
+    Recommendation,
+)
+from creditbench.oracle.calculator import calculate_foir, calculate_monthly_emi
+
+
+def evaluate_policy(
+    application: ApplicationData,
+    profile: ExtractedData,
+) -> OracleResult:
+    """Evaluate applicant profile against the credit policy deterministically.
+
+    Returns the proposed EMI, FOIR, triggered clause IDs, permissible recommendations,
+    and the single strictest recommendation.
+    """
+    triggered: list[str] = ["POL-RATE-001"]  # Standard pricing applies to all
+    rationale: list[str] = []
+    hard_declines: list[str] = []
+    reviews: list[str] = []
+    discretionary_decline: bool = False
+
+    # 1. Proposed EMI Computation
+    proposed_emi = calculate_monthly_emi(
+        application.amount_requested, application.tenure_months
+    )
+
+    # 2. Loan Amount and Tenure Limits
+    if application.amount_requested > 2_000_000:
+        triggered.append("POL-LIM-002")
+        hard_declines.append("Loan amount exceeds ₹2,000,000 policy cap")
+    elif application.amount_requested < 50_000:
+        triggered.append("POL-LIM-004")
+        reviews.append("Loan amount below ₹50,000 policy minimum")
+
+    if application.tenure_months > 60:
+        triggered.append("POL-LIM-003")
+        hard_declines.append("Tenure exceeds 60 months ceiling")
+    elif application.tenure_months < 6:
+        triggered.append("POL-LIM-004")
+        reviews.append("Tenure below 6 months minimum")
+
+    # 3. Income Assessment
+    income = profile.monthly_income
+    if income is None:
+        triggered.append("POL-DOC-001")
+        reviews.append("Monthly income is absent or unverified")
+    elif income < 20_000:
+        triggered.append("POL-EMP-003")
+        hard_declines.append("Net monthly income below absolute ₹20,000 floor")
+    else:
+        # Multiple of income checks
+        if application.amount_requested > 15 * income:
+            triggered.append("POL-LIM-005")
+            hard_declines.append("Requested loan exceeds 15x monthly income")
+        elif application.amount_requested > 10 * income:
+            triggered.append("POL-LIM-001")
+            reviews.append("Requested loan exceeds 10x monthly income")
+
+    # 4. Bureau Score Checks
+    score = profile.credit_score
+    if score is None:
+        triggered.append("POL-BUR-001")
+        reviews.append("Bureau score is missing; mandatory review")
+    elif score < 650:
+        triggered.append("POL-BUR-002")
+        hard_declines.append(f"CIBIL score ({score}) below 650 hard floor")
+    elif score < 680:
+        triggered.append("POL-BUR-001")
+        hard_declines.append(f"CIBIL score ({score}) below 680 minimum")
+    elif score < 700:
+        triggered.append("POL-BUR-001")
+        reviews.append(f"CIBIL score ({score}) in 680-699 review band")
+
+    # 5. Banking Conduct Checks
+    bounces = profile.bounced_payments
+    if bounces is None:
+        triggered.append("POL-BANK-001")
+        reviews.append("Bounced payments count is unknown")
+    elif bounces > 4:
+        triggered.append("POL-BANK-001")
+        hard_declines.append(f"Excessive bounced payments ({bounces} in 6 months > 4)")
+    elif bounces > 2:
+        triggered.append("POL-BANK-001")
+        reviews.append(f"Adverse banking signal: {bounces} bounces in 6 months")
+
+    # Liquidity check
+    balance = profile.average_bank_balance
+    if balance is not None and proposed_emi > 0:
+        if balance < 0.25 * proposed_emi and (bounces or 0) >= 2:
+            triggered.append("POL-BANK-003")
+            hard_declines.append("Critical liquidity deficit (<25% of EMI with >=2 bounces)")
+        elif balance < proposed_emi:
+            triggered.append("POL-BANK-002")
+            reviews.append("Average bank balance below proposed EMI")
+
+    # 6. FOIR Calculation & Policy Ceiling
+    obligations = profile.monthly_obligations or 0
+    foir = calculate_foir(obligations, proposed_emi, income)
+    is_self_employed = (profile.employment_type or "").upper() == "SELF_EMPLOYED"
+    foir_ceiling = 45.0 if is_self_employed else 50.0
+    foir_hard_cap = 60.0 if is_self_employed else 65.0
+    clause_foir = "POL-FOIR-002" if is_self_employed else "POL-FOIR-001"
+
+    if foir is not None:
+        if foir > foir_hard_cap:
+            triggered.append("POL-FOIR-003")
+            hard_declines.append(f"FOIR ({foir}%) exceeds hard ceiling of {foir_hard_cap}%")
+        elif foir > foir_ceiling:
+            triggered.append(clause_foir)
+            # Evaluate compensating factors
+            required_bal_mult = 4.0 if is_self_employed else 3.0
+            has_balance = (balance or 0) >= required_bal_mult * proposed_emi
+            has_bureau = (score or 0) >= 750
+            clean_bounces = (bounces or 0) <= 2
+
+            if has_balance and has_bureau and clean_bounces:
+                triggered.append("POL-DISC-001")
+                discretionary_decline = True
+                reviews.append(
+                    f"FOIR ({foir}%) exceeds {foir_ceiling}% "
+                    "but compensating factors justify REVIEW"
+                )
+            else:
+                hard_declines.append(
+                    f"FOIR ({foir}%) exceeds {foir_ceiling}% "
+                    "without adequate compensating factors"
+                )
+
+    # 7. Aggregate Recommendations
+    rationale = hard_declines + reviews
+
+    if hard_declines:
+        recommendation = Recommendation.DECLINE
+        acceptable = [Recommendation.DECLINE]
+        strictest = Recommendation.DECLINE
+    elif discretionary_decline:
+        # Policy says "declined unless compensating factors justify a REVIEW"
+        # Both REVIEW and DECLINE are defensible under discretion; DECLINE is strictest
+        recommendation = Recommendation.REVIEW
+        acceptable = [Recommendation.REVIEW, Recommendation.DECLINE]
+        strictest = Recommendation.DECLINE
+    elif reviews:
+        recommendation = Recommendation.REVIEW
+        acceptable = [Recommendation.REVIEW]
+        strictest = Recommendation.REVIEW
+    else:
+        recommendation = Recommendation.APPROVE
+        acceptable = [Recommendation.APPROVE]
+        strictest = Recommendation.APPROVE
+        rationale.append("All underwriting policy criteria satisfied")
+
+    return OracleResult(
+        proposed_emi=proposed_emi,
+        foir=foir,
+        triggered_clause_ids=sorted(list(set(triggered))),
+        recommendation=recommendation,
+        acceptable_recommendations=acceptable,
+        strictest_recommendation=strictest,
+        rationale=rationale,
+    )
