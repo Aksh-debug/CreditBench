@@ -545,4 +545,53 @@ class RunComparisonResult(CamelModel):
     summary_markdown: str = ""
 
 
+class HumanDecisionRecord(CamelModel):
+    """A production human underwriting decision record."""
+
+    id: str
+    application_id: str
+    human_outcome: str
+    ai_recommendation: str | None = None
+    agreed_with_ai: bool
+    note: str = ""
+    created_at: str = ""
+
+
+class HumanAgreementMetrics(CamelModel):
+    """Production underwriting human agreement rate and decision history."""
+
+    total_decisions: int
+    agreed_count: int
+    disagreed_count: int
+    agreement_rate: float
+    decisions: list[HumanDecisionRecord] = Field(default_factory=list)
+
+
+class OnlineTraceScore(CamelModel):
+    """Evaluation score for a single sampled production trace."""
+
+    trace_id: str
+    context_relevance: float
+    groundedness: float
+    answer_relevance: float
+    triad_average: float
+
+
+class OnlineEvalReport(CamelModel):
+    """Continuous online evaluation report across production traces."""
+
+    timestamp: datetime = Field(default_factory=lambda: datetime.now(UTC))
+    sample_size: int
+    mean_context_relevance: float
+    mean_groundedness: float
+    mean_answer_relevance: float
+    rolling_triad_average: float
+    human_agreement_rate: float | None = None
+    threshold: float
+    passed: bool
+    trace_scores: list[OnlineTraceScore] = Field(default_factory=list)
+    alert_message: str = ""
+
+
+
 

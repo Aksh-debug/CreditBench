@@ -88,6 +88,32 @@ class Settings(BaseSettings):
         description="Temperature for judge completions (0.0 for deterministic evaluation)",
     )
 
+    # Langfuse Observability & Online Evaluation Settings
+    langfuse_public_key: str = Field(
+        default="",
+        description="Langfuse public API key for trace querying and scoring",
+    )
+    langfuse_secret_key: str = Field(
+        default="",
+        description="Langfuse secret API key",
+    )
+    langfuse_host: str = Field(
+        default="https://cloud.langfuse.com",
+        description="Langfuse instance host URL",
+    )
+    online_eval_sample_size: int = Field(
+        default=20,
+        description="Number of recent production traces to sample for online evaluation",
+    )
+    online_eval_threshold: float = Field(
+        default=0.70,
+        description="Minimum acceptable rolling RAG triad average before alerting",
+    )
+    online_eval_lookback_hours: int = Field(
+        default=24,
+        description="Lookback window in hours for sampling production traces",
+    )
+
 
 @lru_cache(maxsize=1)
 def get_settings() -> Settings:

@@ -1,0 +1,55 @@
+name: Daily Online Evaluation
+
+on:
+  schedule:
+    - cron: "0 4 * * *" # Daily at 4:00 AM UTC
+  workflow_dispatch:
+    inputs:
+      sample_size:
+        description: "Number of production traces to sample and score"
+        required: true
+        default: "25"
+      threshold:
+        description: "Minimum acceptable rolling triad average threshold"
+        required: true
+        default: "0.70"
+
+jobs:
+  online-eval:
+    name: Run Online RAG Triad Evaluation & Quality Monitoring
+    runs-on: ubuntu-latest
+
+    env:
+      LANGFUSE_PUBLIC_KEY: ${{ secrets.LANGFUSE_PUBLIC_KEY }}
+      LANGFUSE_SECRET_KEY: ${{ secrets.LANGFUSE_SECRET_KEY }}
+      LANGFUSE_HOST: ${{ secrets.LANGFUSE_HOST || 'https://cloud.langfuse.com' }}
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      CREDITSENSE_BASE_URL: ${{ secrets.CREDITSENSE_BASE_URL || 'http://localhost:3000' }}
+      CREDITSENSE_EVAL_SECRET: ${{ secrets.CREDITSENSE_EVAL_SECRET }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v3
+        with:
+          version: "latest"
+          enable-cache: true
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          uv venv
+          uv pip install -e ".[dev]"
+
+      - name: Run Online Evaluation
+        run: |
+          .venv/bin/creditbench online-eval \
+            --sample-size ${{ github.event.inputs.sample_size || '25' }} \
+            --threshold ${{ github.event.inputs.threshold || '0.70' }} \
+            --mock

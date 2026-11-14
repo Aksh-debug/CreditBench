@@ -32,6 +32,11 @@ from creditbench.models import (
     RunMetadata,
     RunRecord,
 )
+from creditbench.online import (
+    LangfuseOnlineClient,
+    MockLangfuseOnlineClient,
+    OnlineEvaluator,
+)
 from creditbench.runner.comparator import compare_runs
 from creditbench.runner.evaluator import SuiteEvaluator
 from creditbench.runner.reporter import generate_html_report, generate_markdown_report
@@ -1053,6 +1058,134 @@ def evaluate_gate_cmd(
             )
         )
         raise typer.Exit(code=1)
+
+
+@app.command("online-eval")
+def online_eval_cmd(
+    sample_size: int = typer.Option(
+        20, "--sample-size", "-n", help="Number of production traces to evaluate"
+    ),
+    threshold: float = typer.Option(
+        0.70, "--threshold", help="Minimum rolling triad average before alerting"
+    ),
+    lookback_hours: int = typer.Option(
+        24, "--lookback-hours", help="Lookback window in hours"
+    ),
+    mock: bool = typer.Option(
+        False, "--mock", help="Use synthetic mock production traces instead of live Langfuse"
+    ),
+) -> None:
+    """Pull production traces, score with reference-free RAG triad, and alert on quality drops."""
+    settings = get_settings()
+
+    async def _run() -> None:
+        judge = (
+            MockJudgeClient()
+            if mock or not settings.judge_api_key
+            else GeminiJudgeClient(
+                api_key=settings.judge_api_key, model=settings.judge_model
+            )
+        )
+
+        client = (
+            MockLangfuseOnlineClient()
+            if mock
+            or not (settings.langfuse_public_key and settings.langfuse_secret_key)
+            else LangfuseOnlineClient(
+                public_key=settings.langfuse_public_key,
+                secret_key=settings.langfuse_secret_key,
+                host=settings.langfuse_host,
+            )
+        )
+
+        evaluator = OnlineEvaluator(
+            langfuse_client=client,
+            judge=judge,
+            creditsense_url=settings.creditsense_url,
+            eval_api_key=settings.eval_api_key,
+        )
+
+        console.print(
+            f"[bold cyan]Running Continuous Online Evaluation on {sample_size} traces "
+            f"(threshold: {threshold:.2f})...[/bold cyan]"
+        )
+        report = await evaluator.run(
+            sample_size=sample_size,
+            threshold=threshold,
+            lookback_hours=lookback_hours,
+        )
+
+        table = Table(title="Production Online Evaluation Summary")
+        table.add_column("Metric", style="cyan")
+        table.add_column("Score", justify="center", style="bold")
+        table.add_column("Target Threshold", justify="center")
+        table.add_column("Status", justify="center")
+
+        def status_str(val: float, target: float) -> str:
+            return (
+                "[green]HEALTHY[/green]"
+                if val >= target
+                else "[bold red]DEGRADED[/bold red]"
+            )
+
+        table.add_row(
+            "Context Relevance",
+            f"{report.mean_context_relevance:.2f}",
+            f">= {threshold:.2f}",
+            status_str(report.mean_context_relevance, threshold),
+        )
+        table.add_row(
+            "Groundedness",
+            f"{report.mean_groundedness:.2f}",
+            f">= {threshold:.2f}",
+            status_str(report.mean_groundedness, threshold),
+        )
+        table.add_row(
+            "Answer Relevance",
+            f"{report.mean_answer_relevance:.2f}",
+            f">= {threshold:.2f}",
+            status_str(report.mean_answer_relevance, threshold),
+        )
+        table.add_row(
+            "Rolling RAG Triad Average",
+            f"{report.rolling_triad_average:.2f}",
+            f">= {threshold:.2f}",
+            status_str(report.rolling_triad_average, threshold),
+        )
+
+        if report.human_agreement_rate is not None:
+            agree_pct = f"{report.human_agreement_rate * 100:.1f}%"
+            agree_status = (
+                "[green]ALIGNED[/green]"
+                if report.human_agreement_rate >= 0.80
+                else "[yellow]ATTENTION[/yellow]"
+            )
+            table.add_row(
+                "Human Underwriting Agreement (agreedWithAi)",
+                agree_pct,
+                ">= 80.0%",
+                agree_status,
+            )
+
+        console.print(table)
+
+        if not report.passed:
+            alert_header = (
+                "[bold red]❌ QUALITY ALERT: Quality dropped below threshold![/bold red]\n"
+            )
+            console.print(
+                Panel(
+                    f"{alert_header}{report.alert_message}",
+                    title="[bold red]Online Evaluation: ALERT[/bold red]",
+                )
+            )
+            raise typer.Exit(code=1)
+        else:
+            console.print(
+                "[bold green]✓ Online evaluation quality within acceptable limits.[/bold green]"
+            )
+
+    asyncio.run(_run())
 
 
 @app.command()
