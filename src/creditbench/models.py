@@ -178,6 +178,13 @@ class CaseCategory(StrEnum):
     CONFLICTING_DOCUMENTS = "conflicting_documents"
 
 
+class CaseFacts(CamelModel):
+    """Case-level factual assertions passed out-of-band by generator/fixtures."""
+
+    income_conflict_over_15pct: bool = False
+    bank_statement_missing: bool = False
+
+
 class CaseDifficulty(StrEnum):
     """Evaluation case difficulty rating."""
 
@@ -192,6 +199,8 @@ class OracleResult(CamelModel):
     proposed_emi: int
     foir: float | None
     triggered_clause_ids: list[str]
+    decisive_clause_ids: list[str] = Field(default_factory=list)
+    supporting_clause_ids: list[str] = Field(default_factory=list)
     recommendation: Recommendation
     acceptable_recommendations: list[Recommendation]
     strictest_recommendation: Recommendation
@@ -207,6 +216,15 @@ class GoldenCase(CamelModel):
     gold_extracted: ExtractedData
     gold_clause_ids: list[str] = Field(
         default_factory=list, description="Ground truth policy clauses applicable to this case"
+    )
+    decisive_clause_ids: list[str] = Field(
+        default_factory=list, description="Clauses that determine this case's outcome"
+    )
+    supporting_clause_ids: list[str] = Field(
+        default_factory=list, description="Supporting clauses verified and satisfied"
+    )
+    facts: CaseFacts | None = Field(
+        default=None, description="Optional case-level factual assertions"
     )
     acceptable_recommendations: list[Recommendation] = Field(
         ..., description="Set of permissible advisory recommendations"
@@ -270,6 +288,12 @@ class RetrievalEvalResult(CamelModel):
     k: int = 4
     gold_count: int
     retrieved_count: int
+    decisive_recall_at_k: float | None = None
+    decisive_precision_at_k: float | None = None
+    decisive_hit: bool | None = None
+    supporting_recall_at_k: float | None = None
+    supporting_precision_at_k: float | None = None
+    supporting_hit: bool | None = None
 
 
 class DecisionEvalResult(CamelModel):

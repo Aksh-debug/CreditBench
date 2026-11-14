@@ -8,6 +8,7 @@ from typing import Any
 
 from creditbench.exceptions import CreditBenchError
 from creditbench.models import CaseCategory, GoldenCase
+from creditbench.oracle.calculator import calculate_foir, calculate_monthly_emi
 
 
 def compute_file_sha256(file_path: Path) -> str:
@@ -133,24 +134,45 @@ def export_review_sample(
         )
         table_hdr = (
             "| Case ID | Category | Applicant | Income | Oblig. | "
-            "Score | Bounces | Expected Decision | Clauses |\n"
+            "Score | Bounces | EMI | FOIR | Decision | Decisive Clauses | Reason |\n"
         )
         f.write(table_hdr)
-        f.write("| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |\n")
+        f.write(
+            "| :--- | :--- | :--- | :--- | :--- | :--- | "
+            ":--- | :--- | :--- | :--- | :--- | :--- |\n"
+        )
 
         for c in sampled:
             ge = c.gold_extracted
             income_str = f"₹{ge.monthly_income:,}" if ge.monthly_income else "Missing"
             has_oblig = ge.monthly_obligations is not None
-            oblig_str = f"₹{ge.monthly_obligations:,}" if has_oblig else "0"
-            score_str = str(ge.credit_score) if ge.credit_score else "Missing"
-            bounces_str = str(ge.bounced_payments) if ge.bounced_payments is not None else "Missing"
-            clauses_str = ", ".join(c.gold_clause_ids[:3])
+            oblig_str = f"₹{ge.monthly_obligations:,}" if has_oblig else "Missing"
+            score_str = str(ge.credit_score) if ge.credit_score is not None else "Missing"
+            bounces_str = (
+                str(ge.bounced_payments) if ge.bounced_payments is not None else "Missing"
+            )
+
+            emi = calculate_monthly_emi(
+                c.application.amount_requested, c.application.tenure_months
+            )
+            emi_str = f"₹{emi:,}"
+            foir_val = calculate_foir(
+                ge.monthly_obligations or 0, emi, ge.monthly_income
+            )
+            foir_str = f"{foir_val:.1f}%" if foir_val is not None else "N/A"
+
+            decisive_str = (
+                ", ".join(c.decisive_clause_ids)
+                if c.decisive_clause_ids
+                else ", ".join(c.gold_clause_ids[:2])
+            )
+            reason_str = c.notes.replace("\n", " ").strip()
 
             f.write(
                 f"| **{c.case_id}** | {c.category.value} | {c.application.applicant_name} | "
                 f"{income_str} | {oblig_str} | {score_str} | {bounces_str} | "
-                f"`{c.strictest_recommendation.value}` | {clauses_str} |\n"
+                f"{emi_str} | {foir_str} | `{c.strictest_recommendation.value}` | "
+                f"{decisive_str} | {reason_str} |\n"
             )
 
         f.write("\n---\n\n## Detailed Case Breakdown\n\n")

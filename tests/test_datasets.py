@@ -138,7 +138,7 @@ def test_stratified_sample_twenty_five_cases_contains_every_category() -> None:
 def test_every_case_gold_labels_equal_oracle() -> None:
     cases = load_golden_dataset(Path("data/golden/v1"))
     for case in cases:
-        oracle_res = evaluate_policy(case.application, case.gold_extracted)
+        oracle_res = evaluate_policy(case.application, case.gold_extracted, facts=case.facts)
         assert case.strictest_recommendation == oracle_res.strictest_recommendation, (
             f"Case {case.case_id} strictest recommendation mismatch"
         )
@@ -147,6 +147,12 @@ def test_every_case_gold_labels_equal_oracle() -> None:
         )
         assert case.gold_clause_ids == oracle_res.triggered_clause_ids, (
             f"Case {case.case_id} gold clause IDs mismatch"
+        )
+        assert case.decisive_clause_ids == oracle_res.decisive_clause_ids, (
+            f"Case {case.case_id} decisive clause IDs mismatch"
+        )
+        assert case.supporting_clause_ids == oracle_res.supporting_clause_ids, (
+            f"Case {case.case_id} supporting clause IDs mismatch"
         )
 
 
@@ -169,3 +175,48 @@ def test_golden_dataset_categories_are_shuffled() -> None:
     categories = [c.category for c in cases]
     # Check that categories are thoroughly mixed, not contiguous blocks
     assert categories[:10] != [categories[0]] * 10
+
+
+def test_dataset_variety_distinct_cases() -> None:
+    cases = load_golden_dataset(Path("data/golden/v1"))
+    distinct_keys = {
+        (
+            c.gold_extracted.monthly_income,
+            c.gold_extracted.monthly_obligations,
+            c.gold_extracted.credit_score,
+            c.application.amount_requested,
+            c.application.tenure_months,
+        )
+        for c in cases
+    }
+    assert len(distinct_keys) >= 240, (
+        f"Expected at least 240 distinct profile tuples, got {len(distinct_keys)}"
+    )
+
+
+def test_self_employed_distribution_and_documents() -> None:
+    from creditbench.models import DocumentType, Recommendation
+
+    cases = load_golden_dataset(Path("data/golden/v1"))
+    se_cases = [c for c in cases if c.gold_extracted.employment_type == "SELF_EMPLOYED"]
+    assert 35 <= len(se_cases) <= 45, f"Expected ~40 self-employed cases, got {len(se_cases)}"
+
+    outcomes = {c.strictest_recommendation for c in se_cases}
+    assert Recommendation.APPROVE in outcomes
+    assert Recommendation.DECLINE in outcomes
+    assert Recommendation.REVIEW in outcomes
+
+    for c in se_cases:
+        doc_types = {d.type for d in c.documents}
+        assert DocumentType.ITR in doc_types, f"Case {c.case_id} missing ITR document"
+
+
+def test_missing_bank_statement_obligations_null() -> None:
+    cases = load_golden_dataset(Path("data/golden/v1"))
+    missing_bs_cases = [c for c in cases if c.facts and c.facts.bank_statement_missing]
+    assert len(missing_bs_cases) > 0, "Expected at least one missing bank statement case"
+    for c in missing_bs_cases:
+        assert c.gold_extracted.monthly_obligations is None, (
+            f"Case {c.case_id} with missing bank statement must have null monthly_obligations"
+        )
+

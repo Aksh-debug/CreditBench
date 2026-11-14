@@ -91,7 +91,12 @@ class SuiteEvaluator:
 
         # 3. Compute Deterministic Metrics
         extraction_res = evaluate_extraction(case.gold_extracted, e2e_trace.extracted)
-        retrieval_res = evaluate_retrieval(case.gold_clause_ids, e2e_trace.retrieved_chunks)
+        retrieval_res = evaluate_retrieval(
+            case.gold_clause_ids,
+            e2e_trace.retrieved_chunks,
+            decisive_clause_ids=case.decisive_clause_ids,
+            supporting_clause_ids=case.supporting_clause_ids,
+        )
         decision_res = evaluate_decision(
             e2e_trace.recommendation,
             case.strictest_recommendation,
@@ -271,6 +276,42 @@ class SuiteEvaluator:
         rec_low, rec_high = bootstrap_confidence_interval(recall_list)
         mrr_low, mrr_high = bootstrap_confidence_interval(mrr_list)
 
+        # Decisive vs supporting retrieval breakdowns
+        dec_rec_list = [
+            r.retrieval.decisive_recall_at_k
+            for r in results
+            if r.retrieval.decisive_recall_at_k is not None
+        ] + [0.0] * num_errors
+        dec_prec_list = [
+            r.retrieval.decisive_precision_at_k
+            for r in results
+            if r.retrieval.decisive_precision_at_k is not None
+        ] + [0.0] * num_errors
+        dec_hit_list = [
+            1.0 if r.retrieval.decisive_hit else 0.0
+            for r in results
+            if r.retrieval.decisive_hit is not None
+        ] + [0.0] * num_errors
+
+        sup_rec_list = [
+            r.retrieval.supporting_recall_at_k
+            for r in results
+            if r.retrieval.supporting_recall_at_k is not None
+        ] + [0.0] * num_errors
+        sup_prec_list = [
+            r.retrieval.supporting_precision_at_k
+            for r in results
+            if r.retrieval.supporting_precision_at_k is not None
+        ] + [0.0] * num_errors
+        sup_hit_list = [
+            1.0 if r.retrieval.supporting_hit else 0.0
+            for r in results
+            if r.retrieval.supporting_hit is not None
+        ] + [0.0] * num_errors
+
+        dec_n = len(dec_rec_list)
+        sup_n = len(sup_rec_list)
+
         # Citation metrics (errored cases stay in denominator as non-passing)
         grounded_citation_share = sum(r.citation.grounded_rate for r in results) / n
         gold_citation_share = sum(r.citation.gold_rate for r in results) / n
@@ -354,6 +395,28 @@ class SuiteEvaluator:
                 "mrr": round(mrr_mean, 4),
                 "mrr_ci": ConfidenceInterval(low=mrr_low, high=mrr_high).model_dump(),
                 "hit_rate": round(hit_rate, 4),
+                "decisive": {
+                    "recall_at_k": (
+                        round(sum(dec_rec_list) / dec_n, 4) if dec_n > 0 else 1.0
+                    ),
+                    "precision_at_k": (
+                        round(sum(dec_prec_list) / dec_n, 4) if dec_n > 0 else 1.0
+                    ),
+                    "hit_rate": (
+                        round(sum(dec_hit_list) / dec_n, 4) if dec_n > 0 else 1.0
+                    ),
+                },
+                "supporting": {
+                    "recall_at_k": (
+                        round(sum(sup_rec_list) / sup_n, 4) if sup_n > 0 else 1.0
+                    ),
+                    "precision_at_k": (
+                        round(sum(sup_prec_list) / sup_n, 4) if sup_n > 0 else 1.0
+                    ),
+                    "hit_rate": (
+                        round(sum(sup_hit_list) / sup_n, 4) if sup_n > 0 else 1.0
+                    ),
+                },
             },
             "citation": {
                 "grounded_citation_share": round(grounded_citation_share, 4),

@@ -1,19 +1,19 @@
 {
   "version": "v1",
-  "contentSha256": "1d672576c6aa9fdc52d1cabca2440c3c1121c5b9451c58f49ecb82315d26b2de",
+  "contentSha256": "16be835aec3ef9d8aa88beeb786190b079c003dc5a33e97d283f4fbf00e8193a",
   "totalCases": 250,
   "generatorSeed": 42,
   "stratumDistribution": {
-    "missing_data": 20,
-    "clear_approve": 60,
-    "clear_decline": 60,
     "boundary": 40,
+    "missing_data": 20,
+    "conflicting_documents": 20,
+    "clear_approve": 60,
     "review": 50,
-    "conflicting_documents": 20
+    "clear_decline": 60
   },
   "recommendationDistribution": {
-    "REVIEW": 60,
-    "APPROVE": 113,
-    "DECLINE": 77
+    "REVIEW": 100,
+    "APPROVE": 70,
+    "DECLINE": 80
   }
 }
