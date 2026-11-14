@@ -18,7 +18,21 @@ def evaluate_policy(
     Returns the proposed EMI, FOIR, triggered clause IDs, permissible recommendations,
     and the single strictest recommendation.
     """
-    triggered: list[str] = ["POL-RATE-001"]  # Standard pricing applies to all
+    # Clauses that the underwriting decision depends on:
+    # 1. Rate and EMI computation (POL-RATE-001)
+    # 2. FOIR ceiling for applicant's employment category (POL-FOIR-001 / POL-FOIR-002)
+    # 3. Credit bureau score requirements (POL-BUR-001)
+    # 4. Banking conduct and liquidity standards (POL-BANK-001, POL-BANK-002)
+    is_self_employed = (profile.employment_type or "").upper() == "SELF_EMPLOYED"
+    clause_foir = "POL-FOIR-002" if is_self_employed else "POL-FOIR-001"
+
+    triggered: list[str] = [
+        "POL-RATE-001",
+        clause_foir,
+        "POL-BUR-001",
+        "POL-BANK-001",
+        "POL-BANK-002",
+    ]
     rationale: list[str] = []
     hard_declines: list[str] = []
     reviews: list[str] = []

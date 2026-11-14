@@ -1,5 +1,42 @@
 """Text templates for realistic financial document synthesis."""
 
+from __future__ import annotations
+
+
+def format_indian_number(amount: int) -> str:
+    """Format an integer using Indian numbering format (e.g. 1,50,000)."""
+    s = str(abs(amount))
+    if len(s) <= 3:
+        formatted = s
+    else:
+        last3 = s[-3:]
+        remaining = s[:-3]
+        chunks: list[str] = []
+        while len(remaining) > 2:
+            chunks.append(remaining[-2:])
+            remaining = remaining[:-2]
+        if remaining:
+            chunks.append(remaining)
+        chunks.reverse()
+        formatted = ",".join(chunks) + "," + last3
+    return f"-{formatted}" if amount < 0 else formatted
+
+
+def format_inr(amount: int, variant: int = 0) -> str:
+    """Format an amount into INR string with varying formats."""
+    num_str = format_indian_number(amount)
+    match variant % 5:
+        case 0:
+            return f"₹{num_str}"
+        case 1:
+            return f"INR {num_str}"
+        case 2:
+            return f"Rs. {num_str}"
+        case 3:
+            return f"₹{num_str}.00"
+        case _:
+            return f"₹{abs(amount)}"
+
 
 def render_payslip(
     company_name: str,
@@ -10,11 +47,24 @@ def render_payslip(
     net_pay: int,
     deductions: int,
     tenure_years: int = 3,
+    num_variant: int = 0,
 ) -> str:
-    """Render a realistic corporate salary slip with gross, deductions, and net pay."""
+    """Render a realistic corporate salary slip with gross, deductions, and net pay.
+
+    Notice: No pre-computed deductions total is provided.
+    """
     epf = round(deductions * 0.45)
     tax = round(deductions * 0.40)
     pt = deductions - epf - tax
+
+    gross_fmt = format_inr(gross_pay, num_variant)
+    net_fmt = format_inr(net_pay, num_variant)
+    basic_fmt = format_inr(round(gross_pay * 0.50), num_variant)
+    hra_fmt = format_inr(round(gross_pay * 0.30), num_variant)
+    special_fmt = format_inr(round(gross_pay * 0.20), num_variant)
+    epf_fmt = format_inr(epf, num_variant)
+    pt_fmt = format_inr(pt, num_variant)
+    tax_fmt = format_inr(tax, num_variant)
 
     return (
         f"======================================================================\n"
@@ -26,13 +76,12 @@ def render_payslip(
         f"Tenure           : {tenure_years} years (Confirmed, Full-time)\n"
         f"----------------------------------------------------------------------\n"
         f"EARNINGS                          DEDUCTIONS\n"
-        f"Basic Salary     : ₹{round(gross_pay * 0.50):,d}       Provident Fund (EPF) : ₹{epf:,d}\n"
-        f"House Rent Allow : ₹{round(gross_pay * 0.30):,d}       Professional Tax (PT): ₹{pt:,d}\n"
-        f"Special Allowance: ₹{round(gross_pay * 0.20):,d}       Income Tax (TDS)     : ₹{tax:,d}\n"
+        f"Basic Salary     : {basic_fmt:<18} Provident Fund (EPF) : {epf_fmt}\n"
+        f"House Rent Allow : {hra_fmt:<18} Professional Tax (PT): {pt_fmt}\n"
+        f"Special Allowance: {special_fmt:<18} Income Tax (TDS)     : {tax_fmt}\n"
         f"----------------------------------------------------------------------\n"
-        f"GROSS EARNINGS   : ₹{gross_pay:,d}\n"
-        f"TOTAL DEDUCTIONS : ₹{deductions:,d}\n"
-        f"NET TAKE-HOME PAY: ₹{net_pay:,d}\n"
+        f"GROSS EARNINGS   : {gross_fmt}\n"
+        f"NET TAKE-HOME PAY: {net_fmt}\n"
         f"Payment Mode     : Direct Electronic Bank Credit\n"
         f"======================================================================\n"
     )
@@ -47,39 +96,79 @@ def render_bank_statement(
     obligations: list[tuple[str, int]],
     bounces: int,
     period: str = "Apr - Sep 2026",
+    num_variant: int = 0,
+    closing_balance_variant: bool = False,
 ) -> str:
-    """Render a comprehensive 6-month bank statement summary."""
+    """Render a comprehensive 6-month bank statement summary.
+
+    Notice: No pre-computed totals or summaries. Debits and bounces are itemized.
+    """
     lines = [
         f"{bank_name.upper()} — STATEMENT OF ACCOUNT",
         f"Account Holder: {applicant_name} | A/C No: {account_num} | Period: {period}",
     ]
-    if avg_balance is not None:
-        lines.append(f"Average Monthly Balance (AMB): ₹{avg_balance:,d}")
-    else:
-        lines.append("Average Monthly Balance (AMB): Uncomputed / Not Available")
 
+    # Average balance or monthly closing balances
+    if avg_balance is None:
+        lines.append("Average Monthly Balance (AMB): Uncomputed / Not Available")
+    elif closing_balance_variant:
+        lines.append("Monthly Statement Closing Balances (Trailing 6 Months):")
+        # Synthesize 6 closing balances averaging to avg_balance
+        offsets = [-4000, 2500, -1500, 5000, -6000, 4000]
+        months = [
+            "30-Apr-2026",
+            "31-May-2026",
+            "30-Jun-2026",
+            "31-Jul-2026",
+            "31-Aug-2026",
+            "30-Sep-2026",
+        ]
+        for m, off in zip(months, offsets, strict=False):
+            m_bal = max(1000, avg_balance + off)
+            lines.append(f"  - {m} Closing Balance: {format_inr(m_bal, num_variant)}")
+    else:
+        lines.append(f"Average Monthly Balance (AMB): {format_inr(avg_balance, num_variant)}")
+
+    # Salary credits
     if salary_credit is not None:
-        lines.append(f"Recurring Monthly Salary Credits: ₹{salary_credit:,d} (Direct NEFT/RTGS)")
+        lines.append(
+            f"Recurring Monthly Salary Credits: {format_inr(salary_credit, num_variant)} "
+            "(Direct NEFT/RTGS Corporate Payroll)"
+        )
     else:
         lines.append("Salary Credits: No recurring corporate salary credits observed")
 
+    # Itemized active EMIs without pre-computed total
     if obligations:
-        lines.append("Active Monthly Loan Debits / Recurring EMIs:")
-        total_emi = 0
+        lines.append("Active Monthly Loan Debits / Recurring Mandates:")
         for name, amount in obligations:
-            lines.append(f"  - Auto-Debit [{name}]: ₹{amount:,d}/month")
-            total_emi += amount
-        lines.append(f"Total Monthly Debt Service Outgo: ₹{total_emi:,d}")
+            lines.append(f"  - Auto-Debit [{name}]: {format_inr(amount, num_variant)}/month")
     else:
-        lines.append("Active Monthly Loan Debits: None (Zero ongoing loan auto-debits)")
-
-    if bounces > 0:
         lines.append(
-            f"Adverse Banking Events: {bounces} Cheque Return / Auto-Debit Inward "
-            f"Bounce(s) recorded in trailing 6 months due to Insufficient Funds"
+            "Active Monthly Loan Debits / Recurring Mandates: None (Zero ongoing auto-debits)"
         )
+
+    # Bounces listed as individual returned-debit lines
+    if bounces > 0:
+        lines.append("Returned Debit / Mandate Dishonour Log:")
+        bounce_dates = [
+            ("14-May-2026", "CHQ RETURN (INWARD)", "INSUFFICIENT FUNDS", "CHQ-104928"),
+            ("08-Jun-2026", "ECS MANDATE RETURN", "BALANCE INSUFFICIENT", "UMRN-81920"),
+            ("19-Jul-2026", "NACH DEBIT BOUNCE", "DRAWEE BALANCE EXHAUSTED", "ACH-40192"),
+            ("02-Aug-2026", "ECS RETURN", "FUNDS INSUFFICIENT", "UMRN-81921"),
+            ("15-Aug-2026", "INWARD CHEQUE RETURN", "REFER TO DRAWER", "CHQ-104930"),
+            ("05-Sep-2026", "NACH DEBIT BOUNCE", "BALANCE INSUFFICIENT", "ACH-40195"),
+            ("12-Sep-2026", "ECS RETURN", "INSUFFICIENT FUNDS", "UMRN-81925"),
+            ("20-Sep-2026", "CHQ RETURN (INWARD)", "FUNDS INSUFFICIENT", "CHQ-104935"),
+        ]
+        for i in range(bounces):
+            date, b_type, reason, ref = bounce_dates[i % len(bounce_dates)]
+            lines.append(f"  - [{date}] {b_type} — REASON: {reason} ({ref})")
     else:
-        lines.append("Adverse Banking Events: 0 Inward Cheque / Mandate Bounces. Conduct clean.")
+        lines.append(
+            "Returned Debit / Mandate Dishonour Log: 0 unpaid return items recorded. "
+            "Conduct clean."
+        )
 
     return "\n".join(lines)
 
@@ -126,17 +215,24 @@ def render_itr_v(
     annual_gross_income: int,
     total_tax_paid: int,
     net_annual_income: int,
+    num_variant: int = 0,
 ) -> str:
     """Render an Income Tax Return (ITR-V) acknowledgement."""
     monthly_equivalent = round(net_annual_income / 12.0)
+    gross_fmt = format_inr(annual_gross_income, num_variant)
+    ded_fmt = format_inr(annual_gross_income - net_annual_income, num_variant)
+    net_fmt = format_inr(net_annual_income, num_variant)
+    month_fmt = format_inr(monthly_equivalent, num_variant)
+    tax_fmt = format_inr(total_tax_paid, num_variant)
+
     return (
         f"INDIAN INCOME TAX RETURN VERIFICATION FORM (ITR-V)\n"
         f"Assessment Year: {assessment_year} | e-Filing Acknowledgement: 981240182910\n"
         f"Name of Assessee: {applicant_name} | PAN: {pan_number}\n"
         f"Filing Status: Verified electronically | Form: ITR-4 (Presumptive / Business)\n"
-        f"Gross Total Income           : ₹{annual_gross_income:,d}\n"
-        f"Total Deductions (Chapter VI): ₹{annual_gross_income - net_annual_income:,d}\n"
-        f"Net Taxable Income           : ₹{net_annual_income:,d}\n"
-        f"Derived Monthly Net Income   : ₹{monthly_equivalent:,d}\n"
-        f"Total Tax and Cess Paid      : ₹{total_tax_paid:,d}\n"
+        f"Gross Total Income           : {gross_fmt}\n"
+        f"Total Deductions (Chapter VI): {ded_fmt}\n"
+        f"Net Taxable Income           : {net_fmt}\n"
+        f"Derived Monthly Net Income   : {month_fmt}\n"
+        f"Total Tax and Cess Paid      : {tax_fmt}\n"
     )

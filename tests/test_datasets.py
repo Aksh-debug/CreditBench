@@ -1,5 +1,6 @@
 """Unit tests for dataset generator, templates, and loader."""
 
+import json
 from pathlib import Path
 
 import pytest
@@ -18,6 +19,7 @@ from creditbench.datasets.templates import (
 )
 from creditbench.exceptions import CreditBenchError
 from creditbench.models import CaseCategory, GoldenCase
+from creditbench.oracle.engine import evaluate_policy
 
 
 def test_template_rendering() -> None:
@@ -33,6 +35,8 @@ def test_template_rendering() -> None:
     assert "ACME CORP" in slip
     assert "₹80,000" in slip
     assert "Priya Nair" in slip
+    # No pre-computed total deductions
+    assert "TOTAL DEDUCTIONS" not in slip
 
     stmt = render_bank_statement(
         bank_name="HDFC Bank",
@@ -44,7 +48,9 @@ def test_template_rendering() -> None:
         bounces=1,
     )
     assert "HDFC BANK" in stmt
-    assert "1 Cheque Return / Auto-Debit Inward Bounce(s)" in stmt
+    assert "CHQ RETURN (INWARD)" in stmt
+    # No pre-computed total outgo
+    assert "Total Monthly Debt Service Outgo" not in stmt
 
     cibil = render_cibil_report("Priya Nair", "ABCDE1234F", 750, 2)
     assert "CIBIL Score: 750" in cibil
@@ -127,3 +133,39 @@ def test_stratified_sample_twenty_five_cases_contains_every_category() -> None:
     for cat in expected_categories:
         count = sum(1 for c in sample if c.category == cat)
         assert count >= 1, f"Category {cat} should have at least 1 case in a 25-case sample"
+
+
+def test_every_case_gold_labels_equal_oracle() -> None:
+    cases = load_golden_dataset(Path("data/golden/v1"))
+    for case in cases:
+        oracle_res = evaluate_policy(case.application, case.gold_extracted)
+        assert case.strictest_recommendation == oracle_res.strictest_recommendation, (
+            f"Case {case.case_id} strictest recommendation mismatch"
+        )
+        assert case.acceptable_recommendations == oracle_res.acceptable_recommendations, (
+            f"Case {case.case_id} acceptable recommendations mismatch"
+        )
+        assert case.gold_clause_ids == oracle_res.triggered_clause_ids, (
+            f"Case {case.case_id} gold clause IDs mismatch"
+        )
+
+
+def test_every_gold_clause_id_exists_in_policy() -> None:
+    policy_path = Path("data/policy/unsecured_credit_policy.json")
+    with open(policy_path, encoding="utf-8") as f:
+        policy_data = json.load(f)
+    valid_clause_ids = {item["clause_id"] for item in policy_data if "clause_id" in item}
+
+    cases = load_golden_dataset(Path("data/golden/v1"))
+    for case in cases:
+        for cid in case.gold_clause_ids:
+            assert cid in valid_clause_ids, (
+                f"Gold clause ID '{cid}' in case {case.case_id} does not exist in credit policy!"
+            )
+
+
+def test_golden_dataset_categories_are_shuffled() -> None:
+    cases = load_golden_dataset(Path("data/golden/v1"))
+    categories = [c.category for c in cases]
+    # Check that categories are thoroughly mixed, not contiguous blocks
+    assert categories[:10] != [categories[0]] * 10

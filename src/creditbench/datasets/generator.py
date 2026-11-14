@@ -8,8 +8,10 @@ oracle labels (extracted fields, triggered policy clauses, acceptable decisions)
 from __future__ import annotations
 
 import random
+from pathlib import Path
 from typing import ClassVar
 
+from creditbench.datasets.loader import export_review_sample, save_golden_dataset
 from creditbench.datasets.templates import (
     render_bank_statement,
     render_cibil_report,
@@ -110,6 +112,38 @@ def _make_pan(name: str, rand: random.Random) -> str:
     return f"{letters}{fourth}{fifth}{digits}{last}"
 
 
+def _split_obligations(total: int, rand: random.Random) -> list[tuple[str, int]]:
+    """Split total obligations into two or three distinct loan debits."""
+    if total <= 0:
+        return []
+    loan_types = [
+        "Auto Loan EMI",
+        "Two-Wheeler Loan",
+        "Personal Loan EMI",
+        "Consumer Durable EMI",
+        "Education Loan",
+        "Gold Loan EMI",
+    ]
+    if total < 5000:
+        part1 = total // 2
+        part2 = total - part1
+        names = rand.sample(loan_types, 2)
+        return [(names[0], part1), (names[1], part2)]
+
+    split_into_three = total >= 15000 and rand.choice([True, False])
+    if split_into_three:
+        names = rand.sample(loan_types, 3)
+        p1 = round(total * rand.uniform(0.35, 0.45))
+        p2 = round(total * rand.uniform(0.25, 0.35))
+        p3 = total - p1 - p2
+        return [(names[0], p1), (names[1], p2), (names[2], p3)]
+    else:
+        names = rand.sample(loan_types, 2)
+        p1 = round(total * rand.uniform(0.45, 0.60))
+        p2 = total - p1
+        return [(names[0], p1), (names[1], p2)]
+
+
 class DatasetGenerator:
     """Deterministic synthetic dataset generator for CreditSense evaluation."""
 
@@ -132,18 +166,42 @@ class DatasetGenerator:
         return f"{first} {last}"
 
     def generate_all(self) -> list[GoldenCase]:
-        """Generate all 250 stratified golden cases."""
+        """Generate all 250 stratified golden cases, shuffled with seed."""
         cases: list[GoldenCase] = []
-        counter = 1
 
         for category, target_count in self.STRATA_TARGETS.items():
             for _ in range(target_count):
-                case_id = f"CASE-{counter:04d}"
-                case = self._generate_case_for_category(case_id, category)
+                case = self._generate_case_for_category("", category)
                 cases.append(case)
-                counter += 1
+
+        # Shuffle case order with the seed so categories are mixed
+        self.rand.shuffle(cases)
+
+        # Assign sequential case IDs CASE-0001 to CASE-0250 to shuffled cases
+        for idx, case in enumerate(cases, 1):
+            case.case_id = f"CASE-{idx:04d}"
 
         return cases
+
+    @classmethod
+    def generate_and_save(
+        cls,
+        output_dir: Path | str = Path("data/golden/v1"),
+        version: str = "v1",
+        seed: int = 42,
+        sample_size: int = 30,
+    ) -> tuple[Path, Path, Path]:
+        """Generate golden dataset and write cases.jsonl, manifest.json, and review_sample_30.md."""
+        target_dir = Path(output_dir)
+        generator = cls(seed=seed)
+        cases = generator.generate_all()
+
+        cases_file = save_golden_dataset(cases, target_dir, version=version, seed=seed)
+        manifest_file = target_dir / "manifest.json"
+        review_sample_file = target_dir / f"review_sample_{sample_size}.md"
+        export_review_sample(cases, review_sample_file, sample_size=sample_size, seed=seed)
+
+        return cases_file, manifest_file, review_sample_file
 
     def _generate_case_for_category(self, case_id: str, category: CaseCategory) -> GoldenCase:
         match category:
@@ -192,15 +250,26 @@ class DatasetGenerator:
 
         oracle_res = evaluate_policy(app, extracted)
 
+        num_var = self.rand.randint(0, 4)
+        closing_var = self.rand.choice([True, False])
         gross = round(income * 1.25)
         deductions = round(income * 0.25)
         payslip_txt = render_payslip(
-            company, name, "Manager", "August 2026", gross, income, deductions
+            company, name, "Manager", "August 2026", gross, income, deductions, num_variant=num_var
         )
+        obligations_list = _split_obligations(obligations, self.rand)
         statement_txt = render_bank_statement(
-            bank, name, "918239019283", income, balance, [("Existing Auto Loan", obligations)], 0
+            bank,
+            name,
+            "918239019283",
+            income,
+            balance,
+            obligations_list,
+            0,
+            num_variant=num_var,
+            closing_balance_variant=closing_var,
         )
-        cibil_txt = render_cibil_report(name, pan, score, 1)
+        cibil_txt = render_cibil_report(name, pan, score, max(1, len(obligations_list)))
 
         docs = [
             DocumentData(
@@ -282,15 +351,33 @@ class DatasetGenerator:
 
         oracle_res = evaluate_policy(app, extracted)
 
+        num_var = self.rand.randint(0, 4)
+        closing_var = self.rand.choice([True, False])
         gross = round(income * 1.2)
         deductions = round(income * 0.2)
         payslip_txt = render_payslip(
-            company, name, "Executive", "August 2026", gross, income, deductions
+            company,
+            name,
+            "Executive",
+            "August 2026",
+            gross,
+            income,
+            deductions,
+            num_variant=num_var,
         )
+        obligations_list = _split_obligations(obligations, self.rand)
         statement_txt = render_bank_statement(
-            bank, name, "918239019283", income, balance, [("Existing EMI", obligations)], bounces
+            bank,
+            name,
+            "918239019283",
+            income,
+            balance,
+            obligations_list,
+            bounces,
+            num_variant=num_var,
+            closing_balance_variant=closing_var,
         )
-        cibil_txt = render_cibil_report(name, pan, score, 2)
+        cibil_txt = render_cibil_report(name, pan, score, max(1, len(obligations_list)))
 
         docs = [
             DocumentData(
@@ -374,21 +461,26 @@ class DatasetGenerator:
 
         oracle_res = evaluate_policy(app, extracted)
 
+        num_var = self.rand.randint(0, 4)
+        closing_var = self.rand.choice([True, False])
         gross = round(income * 1.2)
         deductions = round(income * 0.2)
         payslip_txt = render_payslip(
-            company, name, "Analyst", "August 2026", gross, income, deductions
+            company, name, "Analyst", "August 2026", gross, income, deductions, num_variant=num_var
         )
+        obligations_list = _split_obligations(obligations, self.rand)
         statement_txt = render_bank_statement(
             bank,
             name,
             "981290312019",
             income,
             balance,
-            [("Loan EMI", obligations)],
+            obligations_list,
             bounces,
+            num_variant=num_var,
+            closing_balance_variant=closing_var,
         )
-        cibil_txt = render_cibil_report(name, pan, score, 1)
+        cibil_txt = render_cibil_report(name, pan, score, max(1, len(obligations_list)))
 
         docs = [
             DocumentData(
@@ -473,21 +565,33 @@ class DatasetGenerator:
 
         oracle_res = evaluate_policy(app, extracted)
 
+        num_var = self.rand.randint(0, 4)
+        closing_var = self.rand.choice([True, False])
         gross = round(income * 1.2)
         deductions = round(income * 0.2)
         payslip_txt = render_payslip(
-            company, name, "Senior Engineer", "August 2026", gross, income, deductions
+            company,
+            name,
+            "Senior Engineer",
+            "August 2026",
+            gross,
+            income,
+            deductions,
+            num_variant=num_var,
         )
+        obligations_list = _split_obligations(obligations, self.rand)
         statement_txt = render_bank_statement(
             bank,
             name,
             "123098129012",
             income,
             balance,
-            [("Obligations", obligations)],
+            obligations_list,
             bounces,
+            num_variant=num_var,
+            closing_balance_variant=closing_var,
         )
-        cibil_txt = render_cibil_report(name, pan, score, 1)
+        cibil_txt = render_cibil_report(name, pan, score, max(1, len(obligations_list)))
 
         docs = [
             DocumentData(
@@ -538,6 +642,9 @@ class DatasetGenerator:
         bounces: int | None = 0
 
         docs: list[DocumentData] = []
+        num_var = self.rand.randint(0, 4)
+        closing_var = self.rand.choice([True, False])
+        obligations_list = _split_obligations(obligations, self.rand)
 
         if flavor == "missing_bureau":
             score = None
@@ -548,7 +655,14 @@ class DatasetGenerator:
                     type=DocumentType.PAYSLIP,
                     file_name="payslip.pdf",
                     raw_text=render_payslip(
-                        company, name, "Officer", "August 2026", 100_000, income, 20_000
+                        company,
+                        name,
+                        "Officer",
+                        "August 2026",
+                        100_000,
+                        income,
+                        20_000,
+                        num_variant=num_var,
                     ),
                 )
             )
@@ -557,7 +671,15 @@ class DatasetGenerator:
                     type=DocumentType.BANK_STATEMENT,
                     file_name="statement.pdf",
                     raw_text=render_bank_statement(
-                        bank, name, "1234567890", income, balance, [], 0
+                        bank,
+                        name,
+                        "1234567890",
+                        income,
+                        balance,
+                        obligations_list,
+                        0,
+                        num_variant=num_var,
+                        closing_balance_variant=closing_var,
                     ),
                 )
             )
@@ -580,14 +702,24 @@ class DatasetGenerator:
                 DocumentData(
                     type=DocumentType.BANK_STATEMENT,
                     file_name="statement.pdf",
-                    raw_text=render_bank_statement(bank, name, "1234567890", None, balance, [], 0),
+                    raw_text=render_bank_statement(
+                        bank,
+                        name,
+                        "1234567890",
+                        None,
+                        balance,
+                        obligations_list,
+                        0,
+                        num_variant=num_var,
+                        closing_balance_variant=closing_var,
+                    ),
                 )
             )
             docs.append(
                 DocumentData(
                     type=DocumentType.KYC_ID,
                     file_name="bureau.pdf",
-                    raw_text=render_cibil_report(name, pan, score, 1),
+                    raw_text=render_cibil_report(name, pan, score, max(1, len(obligations_list))),
                 )
             )
         else:
@@ -600,7 +732,14 @@ class DatasetGenerator:
                     type=DocumentType.PAYSLIP,
                     file_name="payslip.pdf",
                     raw_text=render_payslip(
-                        company, name, "Officer", "August 2026", 100_000, income, 20_000
+                        company,
+                        name,
+                        "Officer",
+                        "August 2026",
+                        100_000,
+                        income,
+                        20_000,
+                        num_variant=num_var,
                     ),
                 )
             )
@@ -650,16 +789,21 @@ class DatasetGenerator:
         bank = self.rand.choice(BANKS)
         purpose = self.rand.choice(PURPOSES)
 
-        # Payslip states ₹110,000 net pay, but bank statement credits only ₹80,000
-        payslip_net = 110_000
-        verified_bank_credit = 80_000
-        obligations = 15_000
+        # Real conflict between payslip declared pay and bank statement verified credit (>15%)
+        verified_bank_credit = self.rand.randint(55_000, 90_000)
+        discrepancy_factor = self.rand.uniform(1.30, 1.50)
+        payslip_net = round(verified_bank_credit * discrepancy_factor)
+        payslip_gross = round(payslip_net * 1.25)
+        payslip_deductions = payslip_gross - payslip_net
+
+        obligations_total = self.rand.randint(10_000, 20_000)
+        obligations_list = _split_obligations(obligations_total, self.rand)
         amount = 400_000
         tenure = 36
-        score = 745
-        balance = 90_000
+        score = self.rand.randint(720, 780)
+        balance = self.rand.randint(80_000, 150_000)
 
-        # Per POL-DOC-002, lower verified bank credit must be used
+        # Per POL-DOC-002, the lower verified bank credit must be used
         income = verified_bank_credit
 
         app = ApplicationData(
@@ -670,21 +814,31 @@ class DatasetGenerator:
         )
         extracted = ExtractedData(
             monthly_income=income,
-            monthly_obligations=obligations,
+            monthly_obligations=obligations_total,
             average_bank_balance=balance,
             bounced_payments=0,
             employment_type="SALARIED",
             credit_score=score,
             notes=(
-                "Conflicting income: payslip states ₹110k, bank credits verify ₹80k. "
-                "Used verified credit."
+                f"Conflicting income: payslip states ₹{payslip_net:,d}, "
+                f"bank statement verifies ₹{verified_bank_credit:,d}. "
+                "Per POL-DOC-002, lower verified bank credit used."
             ),
         )
 
         oracle_res = evaluate_policy(app, extracted)
 
+        num_var = self.rand.randint(0, 4)
+        closing_var = self.rand.choice([True, False])
         payslip_txt = render_payslip(
-            company, name, "Lead", "August 2026", 140_000, payslip_net, 30_000
+            company,
+            name,
+            "Lead",
+            "August 2026",
+            payslip_gross,
+            payslip_net,
+            payslip_deductions,
+            num_variant=num_var,
         )
         statement_txt = render_bank_statement(
             bank,
@@ -692,10 +846,12 @@ class DatasetGenerator:
             "901290312019",
             verified_bank_credit,
             balance,
-            [("Auto Loan", obligations)],
+            obligations_list,
             0,
+            num_variant=num_var,
+            closing_balance_variant=closing_var,
         )
-        cibil_txt = render_cibil_report(name, pan, score, 1)
+        cibil_txt = render_cibil_report(name, pan, score, max(1, len(obligations_list)))
 
         docs = [
             DocumentData(
@@ -727,3 +883,8 @@ class DatasetGenerator:
             difficulty=CaseDifficulty.HARD,
             notes="Discrepancy between declared payslip and bank credit.",
         )
+
+
+if __name__ == "__main__":
+    cases_p, manifest_p, sample_p = DatasetGenerator.generate_and_save()
+    print(f"Generated {cases_p}, {manifest_p}, {sample_p}")
