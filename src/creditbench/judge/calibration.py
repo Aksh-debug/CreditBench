@@ -215,7 +215,9 @@ def evaluate_split_calibration(
                 else:
                     continue  # Unlabeled item
 
-                j_val = judge_predictions.get(item_id, 1)
+                if item_id not in judge_predictions:
+                    raise ValueError(f"Missing judge prediction for item '{item_id}'")
+                j_val = judge_predictions[item_id]
                 h_labels.append(h_val)
                 j_labels.append(j_val)
 

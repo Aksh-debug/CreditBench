@@ -1,11 +1,13 @@
 """Tests for Typer CLI commands."""
 
+import json
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
 from typer.testing import CliRunner
 
 from creditbench.cli import app
+from creditbench.judge.calibration import export_annotation_sheet_csv
 from creditbench.models import (
     ApplicationData,
     ExtractedData,
@@ -168,3 +170,118 @@ def test_cli_suite_fairness_nonexistent_consistency_run(tmp_path: Path) -> None:
         )
         assert result.exit_code == 1
         assert "nonexistent-id" in result.output
+
+
+def test_cli_judge_sample_nonexistent_run(tmp_path: Path) -> None:
+    with patch("creditbench.cli.get_settings") as mock_settings:
+        from creditbench.config import Settings
+
+        mock_settings.return_value = Settings(runs_dir=tmp_path / "runs")
+        result = runner.invoke(app, ["judge", "sample", "--run-id", "missing-run"])
+        assert result.exit_code == 1
+        assert "Stored run 'missing-run' not found" in result.output
+
+
+def test_cli_judge_calibrate_missing_predictions_file(tmp_path: Path) -> None:
+    csv_file = tmp_path / "sheet.csv"
+    items = [{"item_id": "ITEM-001", "metric": "groundedness", "human_label": "1"}]
+    export_annotation_sheet_csv(items, csv_file)
+
+    missing_preds = tmp_path / "nonexistent_preds.json"
+    result = runner.invoke(
+        app,
+        ["judge", "calibrate", "--labels", str(csv_file), "--predictions", str(missing_preds)],
+    )
+    assert result.exit_code == 1
+    assert "Stored judge predictions file not found" in result.output
+
+
+def test_cli_judge_calibrate_missing_prediction_for_item(tmp_path: Path) -> None:
+    csv_file = tmp_path / "sheet.csv"
+    items = [
+        {"item_id": "ITEM-001", "metric": "groundedness", "human_label": "1"},
+        {"item_id": "ITEM-002", "metric": "groundedness", "human_label": "0"},
+    ]
+    export_annotation_sheet_csv(items, csv_file)
+
+    preds_file = tmp_path / "preds.json"
+    with open(preds_file, "w") as f:
+        json.dump({"ITEM-001": 1}, f)
+
+    result = runner.invoke(
+        app,
+        ["judge", "calibrate", "--labels", str(csv_file), "--predictions", str(preds_file)],
+    )
+    assert result.exit_code == 1
+    assert "Missing judge predictions for 1 labeled item(s)" in result.output
+
+
+def test_cli_judge_calibrate_disagreement_fixture(tmp_path: Path) -> None:
+    csv_file = tmp_path / "sheet.csv"
+    h_labels = [1, 1, 1, 1, 0, 0, 1, 0, 1, 0]
+    j_labels = [1, 1, 1, 0, 0, 1, 1, 0, 0, 0]
+    items = [
+        {"item_id": f"ITEM-{i:03d}", "metric": "groundedness", "human_label": str(h)}
+        for i, h in enumerate(h_labels, 1)
+    ]
+    export_annotation_sheet_csv(items, csv_file)
+
+    preds_file = tmp_path / "preds.json"
+    with open(preds_file, "w") as f:
+        json.dump({f"ITEM-{i:03d}": j for i, j in enumerate(j_labels, 1)}, f)
+
+    result = runner.invoke(
+        app,
+        [
+            "judge",
+            "calibrate",
+            "--labels",
+            str(csv_file),
+            "--predictions",
+            str(preds_file),
+            "--dev-ratio",
+            "1.0",
+        ],
+    )
+    assert result.exit_code == 0
+    assert "Judge Calibration Report" in result.output
+    assert "0.400" in result.output
+
+
+def test_cli_judge_probe_bias_missing_api_key(tmp_path: Path) -> None:
+    with patch("creditbench.cli.get_settings") as mock_settings:
+        from creditbench.config import Settings
+
+        mock_settings.return_value = Settings(
+            runs_dir=tmp_path / "runs",
+            judge_api_key="",
+        )
+        result = runner.invoke(app, ["judge", "probe-bias", "--run-id", "test-run"])
+        assert result.exit_code == 1
+
+
+def test_cli_judge_eval_triad_missing_api_key(tmp_path: Path) -> None:
+    with patch("creditbench.cli.get_settings") as mock_settings:
+        from creditbench.config import Settings
+
+        mock_settings.return_value = Settings(
+            runs_dir=tmp_path / "runs",
+            judge_api_key="",
+        )
+        result = runner.invoke(app, ["judge", "eval-triad", "--run-id", "test-run"])
+        assert result.exit_code == 1
+
+
+def test_cli_online_eval_missing_keys_exits_error() -> None:
+    with patch("creditbench.cli.get_settings") as mock_settings:
+        from creditbench.config import Settings
+
+        mock_settings.return_value = Settings(
+            judge_api_key="",
+            langfuse_public_key="",
+            langfuse_secret_key="",
+        )
+        result = runner.invoke(app, ["online-eval"])
+        assert result.exit_code == 1
+        assert "GEMINI_API_KEY (or judge_api_key) is not configured" in result.output
+

@@ -106,6 +106,7 @@ def test_cli_online_eval_command() -> None:
         ["online-eval", "--sample-size", "2", "--threshold", "0.60", "--mock"],
     )
     assert res_pass.exit_code == 0
+    assert "MOCK DATA — NOT A RESULT" in res_pass.stdout
     assert "Production Online Evaluation Summary" in res_pass.stdout
     assert "HEALTHY" in res_pass.stdout
 
@@ -115,4 +116,23 @@ def test_cli_online_eval_command() -> None:
         ["online-eval", "--sample-size", "2", "--threshold", "1.50", "--mock"],
     )
     assert res_fail.exit_code == 1
+    assert "MOCK DATA — NOT A RESULT" in res_fail.stdout
     assert "QUALITY ALERT" in res_fail.stdout
+
+
+@pytest.mark.asyncio
+async def test_online_eval_write_scores_false_refuses_to_write() -> None:
+    client = MockLangfuseOnlineClient()
+    judge = MockJudgeClient()
+
+    evaluator = OnlineEvaluator(
+        langfuse_client=client,
+        judge=judge,
+        creditsense_url="http://localhost:3000",
+        write_scores=False,
+    )
+
+    report = await evaluator.run(sample_size=3, threshold=0.70)
+    assert report.sample_size == 3
+    # When write_scores=False, recorded_scores must remain empty
+    assert len(client.recorded_scores) == 0

@@ -34,6 +34,7 @@ from creditbench.models import (
     RunRecord,
 )
 from creditbench.online import (
+    LangfuseClientProtocol,
     LangfuseOnlineClient,
     MockLangfuseOnlineClient,
     OnlineEvaluator,
@@ -472,9 +473,13 @@ def judge_sample(
     try:
         record = store.load(run_id)
         traces = record.traces
-    except Exception:
-        console.print(f"[yellow]Run '{run_id}' not found. Using sample trace fallback.[/yellow]")
-        traces = []
+    except Exception as e:
+        console.print(f"[bold red]❌ Stored run '{run_id}' not found.[/bold red]")
+        raise typer.Exit(code=1) from e
+
+    if not traces:
+        console.print(f"[bold red]❌ Run '{run_id}' has no traces to sample.[/bold red]")
+        raise typer.Exit(code=1)
 
     cases = load_golden_dataset(Path(dataset_dir))
     items = sample_for_human_annotation(cases=cases, traces=traces, sample_size=sample_size)
@@ -488,14 +493,98 @@ def judge_sample(
     )
 
 
+@judge_app.command("predict")
+def judge_predict(
+    sheet: str = typer.Option(
+        "data/calibration/labelling_sheet.csv", "--sheet", help="Path to annotation CSV sheet"
+    ),
+    output: str = typer.Option(
+        "data/calibration/judge_predictions.json",
+        "--output",
+        help="Output path for judge predictions JSON",
+    ),
+) -> None:
+    """Generate judge predictions for items in the human labelling sheet."""
+    import json
+    from pathlib import Path
+
+    from pydantic import BaseModel
+
+    settings = get_settings()
+    if not settings.judge_api_key:
+        console.print(
+            "[bold red]❌ GEMINI_API_KEY (or judge_api_key) is not configured.[/bold red]"
+        )
+        raise typer.Exit(code=1)
+
+    sheet_path = Path(sheet)
+    if not sheet_path.exists():
+        console.print(f"[bold red]❌ Sheet not found: {sheet_path}[/bold red]")
+        raise typer.Exit(code=1)
+
+    items = load_annotation_sheet_csv(sheet_path)
+    if not items:
+        console.print(f"[bold red]❌ No items found in {sheet_path}[/bold red]")
+        raise typer.Exit(code=1)
+
+    judge = GeminiJudgeClient(settings=settings)
+
+    class _ItemJudgment(BaseModel):
+        reasoning: str
+        is_pass: bool
+
+    async def _predict() -> None:
+        console.print(
+            f"[bold cyan]Scoring {len(items)} calibration items with judge...[/bold cyan]"
+        )
+        predictions: dict[str, int] = {}
+        for it in items:
+            item_id = it.get("item_id", "")
+            metric = it.get("metric", "general")
+            applicant = it.get("applicant", "")
+            loan_request = it.get("loan_request", "")
+            subj_title = it.get("subject_title", "")
+            subj_content = it.get("subject_content", "")
+
+            prompt = (
+                f"You are an expert credit underwriting judge evaluating a RAG pipeline item "
+                f"for {metric}.\n"
+                f"Applicant: {applicant}\n"
+                f"Loan Request: {loan_request}\n"
+                f"Subject: {subj_title}\n"
+                f"Content: {subj_content}\n\n"
+                f"Does this item pass the quality criteria for '{metric}'? "
+                f"Return is_pass=True for Pass, or is_pass=False for Fail, with concise reasoning."
+            )
+            res = await judge.evaluate_structured(prompt, _ItemJudgment)
+            predictions[item_id] = 1 if res.is_pass else 0
+
+        out_path = Path(output)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        with open(out_path, "w", encoding="utf-8") as f:
+            json.dump(predictions, f, indent=2)
+
+        console.print(
+            f"[bold green]✓ Saved {len(predictions)} judge predictions to {out_path}[/bold green]"
+        )
+
+    asyncio.run(_predict())
+
+
 @judge_app.command("calibrate")
 def judge_calibrate(
     labels: str = typer.Option(
         "data/calibration/labelling_sheet.csv", "--labels", help="Path to human-labelled CSV"
     ),
+    predictions: str = typer.Option(
+        "data/calibration/judge_predictions.json",
+        "--predictions",
+        help="Path to judge predictions JSON",
+    ),
     dev_ratio: float = typer.Option(0.5, "--dev-ratio", help="Proportion used for dev tuning"),
 ) -> None:
-    """Calibrate judge agreement against human labels (splits into dev and held-out halves)."""
+    """Calibrate judge agreement against human labels using stored judge predictions."""
+    import json
     from pathlib import Path
 
     path = Path(labels)
@@ -508,17 +597,62 @@ def judge_calibrate(
         console.print(f"[bold red]❌ No items found in {path}[/bold red]")
         raise typer.Exit(code=1)
 
-    # In production, judge predictions are queried from judge client or cached
-    # For calibration flow, mock/predict if not supplied
-    judge_preds: dict[str, int] = {}
-    for it in items:
-        # Default mock agreement on majority of items
-        item_id = it.get("item_id", "")
-        h_raw = it.get("human_label", "").strip()
-        h_val = 1 if h_raw in ("1", "true", "TRUE", "yes", "YES") else 0
-        judge_preds[item_id] = h_val
+    preds_path = Path(predictions)
+    if not preds_path.exists():
+        console.print(
+            f"[bold red]❌ Stored judge predictions file not found: {preds_path}[/bold red]"
+        )
+        raise typer.Exit(code=1)
 
-    report = evaluate_split_calibration(items, judge_preds, dev_ratio=dev_ratio)
+    try:
+        with open(preds_path, encoding="utf-8") as f:
+            raw_preds = json.load(f)
+    except Exception as e:
+        console.print(
+            f"[bold red]❌ Failed to read judge predictions from {preds_path}: {e}[/bold red]"
+        )
+        raise typer.Exit(code=1) from e
+
+    judge_preds: dict[str, int] = {}
+    if (
+        isinstance(raw_preds, dict)
+        and "predictions" in raw_preds
+        and isinstance(raw_preds["predictions"], dict)
+    ):
+        raw_map = raw_preds["predictions"]
+    elif isinstance(raw_preds, dict):
+        raw_map = raw_preds
+    else:
+        console.print(
+            f"[bold red]❌ Invalid format in judge predictions JSON: {preds_path}[/bold red]"
+        )
+        raise typer.Exit(code=1)
+
+    for k, v in raw_map.items():
+        judge_preds[str(k)] = 1 if v in (1, True, "1", "true", "TRUE") else 0
+
+    # Ensure all labeled items have a judge prediction
+    valid_human_labels = {
+        "1", "true", "TRUE", "yes", "YES", "0", "false", "FALSE", "no", "NO"
+    }
+    missing_ids = [
+        it["item_id"]
+        for it in items
+        if it.get("human_label", "").strip() in valid_human_labels
+        and it.get("item_id", "") not in judge_preds
+    ]
+    if missing_ids:
+        console.print(
+            f"[bold red]❌ Missing judge predictions for {len(missing_ids)} "
+            f"labeled item(s): {missing_ids[:5]}[/bold red]"
+        )
+        raise typer.Exit(code=1)
+
+    try:
+        report = evaluate_split_calibration(items, judge_preds, dev_ratio=dev_ratio)
+    except ValueError as ve:
+        console.print(f"[bold red]❌ Calibration error: {ve}[/bold red]")
+        raise typer.Exit(code=1) from ve
 
     table = Table(title="Judge Calibration Report (Cohen's Kappa κ & Agreement)")
     table.add_column("Metric", style="cyan")
@@ -554,19 +688,21 @@ def judge_probe_bias(
     try:
         record = store.load(run_id)
         traces = record.traces[:cases]
-    except Exception:
-        console.print(f"[yellow]Run '{run_id}' not found. Using reference trace.[/yellow]")
-        traces = []
+    except Exception as e:
+        console.print(f"[bold red]❌ Stored run '{run_id}' not found.[/bold red]")
+        raise typer.Exit(code=1) from e
 
     if not traces:
-        console.print("[dim]No traces available to probe.[/dim]")
-        return
+        console.print(f"[bold red]❌ Run '{run_id}' has no traces to probe.[/bold red]")
+        raise typer.Exit(code=1)
 
-    # Use Gemini client if api key available, otherwise MockJudgeClient
-    judge: JudgeClient = (
-        GeminiJudgeClient(settings=settings) if settings.judge_api_key else MockJudgeClient()
-    )
+    if not settings.judge_api_key:
+        console.print(
+            "[bold red]❌ GEMINI_API_KEY (or judge_api_key) is not configured.[/bold red]"
+        )
+        raise typer.Exit(code=1)
 
+    judge: JudgeClient = GeminiJudgeClient(settings=settings)
     triad_eval = RAGTriadEvaluator(judge)
 
     async def _probe() -> None:
@@ -616,10 +752,17 @@ def judge_eval_triad(
         console.print(f"[bold red]❌ Run '{run_id}' not found.[/bold red]")
         raise typer.Exit(code=1) from e
 
-    judge: JudgeClient = (
-        GeminiJudgeClient(settings=settings) if settings.judge_api_key else MockJudgeClient()
-    )
+    if not traces:
+        console.print(f"[bold red]❌ Run '{run_id}' has no traces to evaluate.[/bold red]")
+        raise typer.Exit(code=1)
 
+    if not settings.judge_api_key:
+        console.print(
+            "[bold red]❌ GEMINI_API_KEY (or judge_api_key) is not configured.[/bold red]"
+        )
+        raise typer.Exit(code=1)
+
+    judge: JudgeClient = GeminiJudgeClient(settings=settings)
     triad_eval = RAGTriadEvaluator(judge)
 
     async def _eval() -> None:
@@ -1110,27 +1253,40 @@ def online_eval_cmd(
     settings = get_settings()
 
     async def _run() -> None:
-        judge = (
-            MockJudgeClient()
-            if mock or not settings.judge_api_key
-            else GeminiJudgeClient(api_key=settings.judge_api_key, model=settings.judge_model)
-        )
-
-        client = (
-            MockLangfuseOnlineClient()
-            if mock or not (settings.langfuse_public_key and settings.langfuse_secret_key)
-            else LangfuseOnlineClient(
+        if mock:
+            console.print("[bold red]" + "=" * 40 + "[/bold red]")
+            console.print("[bold yellow on red] MOCK DATA — NOT A RESULT [/bold yellow on red]")
+            console.print("[bold red]" + "=" * 40 + "[/bold red]")
+            judge: JudgeClient = MockJudgeClient()
+            client: LangfuseClientProtocol = MockLangfuseOnlineClient()
+            write_scores = False
+        else:
+            if not settings.judge_api_key:
+                console.print(
+                    "[bold red]❌ GEMINI_API_KEY (or judge_api_key) is not configured. "
+                    "Use --mock for synthetic testing.[/bold red]"
+                )
+                raise typer.Exit(code=1)
+            if not (settings.langfuse_public_key and settings.langfuse_secret_key):
+                console.print(
+                    "[bold red]❌ Langfuse credentials are not configured (LANGFUSE_PUBLIC_KEY / "
+                    "LANGFUSE_SECRET_KEY). Use --mock for synthetic testing.[/bold red]"
+                )
+                raise typer.Exit(code=1)
+            judge = GeminiJudgeClient(api_key=settings.judge_api_key, model=settings.judge_model)
+            client = LangfuseOnlineClient(
                 public_key=settings.langfuse_public_key,
                 secret_key=settings.langfuse_secret_key,
                 host=settings.langfuse_host,
             )
-        )
+            write_scores = True
 
         evaluator = OnlineEvaluator(
             langfuse_client=client,
             judge=judge,
             creditsense_url=settings.creditsense_url,
             eval_api_key=settings.eval_api_key,
+            write_scores=write_scores,
         )
 
         console.print(

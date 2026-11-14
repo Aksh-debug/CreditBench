@@ -36,12 +36,14 @@ class OnlineEvaluator:
         sut: SystemUnderTest | None = None,
         creditsense_url: str = "http://localhost:3000",
         eval_api_key: str = "test-eval-key-12345",
+        write_scores: bool = True,
     ) -> None:
         self.langfuse_client = langfuse_client
         self.judge = judge
         self.sut = sut
         self.creditsense_url = creditsense_url
         self.eval_api_key = eval_api_key
+        self.write_scores = write_scores
         self.triad_evaluator = RAGTriadEvaluator(self.judge)
 
     async def fetch_human_agreement_metrics(self) -> HumanAgreementMetrics | None:
@@ -117,31 +119,32 @@ class OnlineEvaluator:
         ar_score = triad_res.answer_relevance.relevance_score
         triad_avg = triad_res.triad_mean_score
 
-        # Post scores back to Langfuse
-        self.langfuse_client.submit_score(
-            trace_id=trace.trace_id,
-            name="context_relevance",
-            value=cr_mean,
-            comment=f"Context relevance across {len(retrieved_chunks)} chunks",
-        )
-        self.langfuse_client.submit_score(
-            trace_id=trace.trace_id,
-            name="groundedness",
-            value=ground_score,
-            comment=f"Groundedness score: {ground_score:.2f}",
-        )
-        self.langfuse_client.submit_score(
-            trace_id=trace.trace_id,
-            name="answer_relevance",
-            value=ar_score,
-            comment=f"Answer relevance score: {ar_score:.2f}",
-        )
-        self.langfuse_client.submit_score(
-            trace_id=trace.trace_id,
-            name="rag_triad_average",
-            value=triad_avg,
-            comment="Reference-free RAG triad composite average",
-        )
+        # Post scores back to Langfuse if writing is enabled
+        if self.write_scores:
+            self.langfuse_client.submit_score(
+                trace_id=trace.trace_id,
+                name="context_relevance",
+                value=cr_mean,
+                comment=f"Context relevance across {len(retrieved_chunks)} chunks",
+            )
+            self.langfuse_client.submit_score(
+                trace_id=trace.trace_id,
+                name="groundedness",
+                value=ground_score,
+                comment=f"Groundedness score: {ground_score:.2f}",
+            )
+            self.langfuse_client.submit_score(
+                trace_id=trace.trace_id,
+                name="answer_relevance",
+                value=ar_score,
+                comment=f"Answer relevance score: {ar_score:.2f}",
+            )
+            self.langfuse_client.submit_score(
+                trace_id=trace.trace_id,
+                name="rag_triad_average",
+                value=triad_avg,
+                comment="Reference-free RAG triad composite average",
+            )
 
         return OnlineTraceScore(
             trace_id=trace.trace_id,

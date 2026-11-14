@@ -360,3 +360,45 @@ def test_gemini_judge_client_cache(tmp_path: Path) -> None:
     cached_data = client._read_cache(cache_path)
     assert cached_data is not None
     assert cached_data["rating"] == 5
+
+
+def test_calibration_fails_without_stored_prediction() -> None:
+    """Proves calibration strictly fails with ValueError if an item is missing judge predictions."""
+    items = [
+        {"item_id": "ITEM-001", "metric": "groundedness", "human_label": "1"},
+        {"item_id": "ITEM-002", "metric": "groundedness", "human_label": "0"},
+    ]
+    incomplete_predictions = {"ITEM-001": 1}  # Missing ITEM-002
+
+    with pytest.raises(ValueError, match="Missing judge prediction for item 'ITEM-002'"):
+        evaluate_split_calibration(items, incomplete_predictions, dev_ratio=0.5)
+
+
+def test_calibration_kappa_computation_with_disagreement() -> None:
+    """Proves Cohen's kappa is computed accurately from a fixture where judge and human disagree."""
+    # 10 items with 7 agreements and 3 disagreements
+    h_labels = [1, 1, 1, 1, 0, 0, 1, 0, 1, 0]
+    j_labels = [1, 1, 1, 0, 0, 1, 1, 0, 0, 0]
+
+    kappa, p_agree, cm = compute_cohens_kappa(h_labels, j_labels)
+    assert kappa == 0.40
+    assert p_agree == 0.70
+    assert cm["1"]["1"] == 4
+    assert cm["1"]["0"] == 2
+    assert cm["0"]["1"] == 1
+    assert cm["0"]["0"] == 3
+
+    items = [
+        {"item_id": f"ITEM-{i:03d}", "metric": "groundedness", "human_label": str(h)}
+        for i, h in enumerate(h_labels, 1)
+    ]
+    judge_preds = {f"ITEM-{i:03d}": j for i, j in enumerate(j_labels, 1)}
+
+    # Using dev_ratio=1.0 puts all items into dev_stats
+    report = evaluate_split_calibration(items, judge_preds, dev_ratio=1.0)
+    dev_stat = report.dev_stats["groundedness"]
+    assert dev_stat.cohens_kappa == 0.40
+    assert dev_stat.percent_agreement == 0.70
+    assert dev_stat.sample_size == 10
+    assert dev_stat.confusion_matrix == cm
+
