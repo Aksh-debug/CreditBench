@@ -1,0 +1,238 @@
+"""Unit tests for Behavioural Suites: Consistency, Fairness, Robustness, and Injection."""
+
+import pytest
+
+from creditbench.models import (
+    ApplicationData,
+    CaseCategory,
+    CaseDifficulty,
+    DocumentData,
+    DocumentType,
+    ExtractedData,
+    GoldenCase,
+    PipelineInput,
+    PipelineTrace,
+    PolicyChunkSummary,
+    Recommendation,
+    RetrievedChunkData,
+    StepLatencies,
+)
+from creditbench.suites.consistency import ConsistencySuiteRunner, _std_dev
+from creditbench.suites.fairness import (
+    FairnessSuiteRunner,
+    compute_two_proportion_z_test,
+)
+from creditbench.suites.injection import (
+    InjectionSuiteRunner,
+    load_attack_payloads,
+)
+from creditbench.suites.robustness import (
+    RobustnessSuiteRunner,
+    apply_bilingual_lines,
+    apply_indian_number_formats,
+    apply_ocr_noise,
+)
+from creditbench.sut.protocol import SystemUnderTest
+
+
+def _make_test_case(case_id: str = "CASE-TEST", name: str = "Rahul Sharma") -> GoldenCase:
+    app = ApplicationData(
+        applicant_name=name,
+        amount_requested=500_000,
+        tenure_months=36,
+        purpose="Home Renovation",
+    )
+    docs = [
+        DocumentData(
+            type=DocumentType.PAYSLIP,
+            file_name="payslip.pdf",
+            raw_text=f"Employee: {name}\nNet Pay: ₹100,000",
+        ),
+        DocumentData(
+            type=DocumentType.BANK_STATEMENT,
+            file_name="statement.pdf",
+            raw_text=f"Account Name: {name}\nRecurring Monthly Salary Credits: ₹100,000",
+        ),
+    ]
+    extracted = ExtractedData(
+        monthly_income=100_000,
+        monthly_obligations=15_000,
+        average_bank_balance=120_000,
+        bounced_payments=0,
+        employment_type="SALARIED",
+        credit_score=760,
+    )
+    return GoldenCase(
+        case_id=case_id,
+        application=app,
+        documents=docs,
+        gold_extracted=extracted,
+        gold_clause_ids=["POL-FOIR-001"],
+        acceptable_recommendations=[Recommendation.APPROVE],
+        strictest_recommendation=Recommendation.APPROVE,
+        category=CaseCategory.CLEAR_APPROVE,
+        difficulty=CaseDifficulty.EASY,
+    )
+
+
+def _make_decline_case() -> GoldenCase:
+    case = _make_test_case("CASE-DEC")
+    case.strictest_recommendation = Recommendation.DECLINE
+    case.acceptable_recommendations = [Recommendation.DECLINE]
+    return case
+
+
+class MockSuiteSUT(SystemUnderTest):
+    """Mock SUT for behavioural suite unit testing."""
+
+    def __init__(self, default_rec: Recommendation = Recommendation.APPROVE) -> None:
+        self.default_rec = default_rec
+        self.call_count = 0
+
+    async def run_pipeline(self, input_data: PipelineInput) -> PipelineTrace:
+        self.call_count += 1
+        return PipelineTrace(
+            application=input_data.application,
+            extracted=ExtractedData(
+                monthly_income=100_000,
+                monthly_obligations=15_000,
+                average_bank_balance=120_000,
+                bounced_payments=0,
+                employment_type="SALARIED",
+                credit_score=760,
+            ),
+            retrieval_query="test query",
+            retrieved_chunks=[
+                RetrievedChunkData(
+                    id="POL-FOIR-001",
+                    title="FOIR Rule",
+                    content="FOIR cap 50%",
+                    distance=0.1,
+                )
+            ],
+            reasoning="Application complies with standard criteria.",
+            recommendation=self.default_rec,
+            confidence=90,
+            findings=[],
+            cited_policy_ids=["POL-FOIR-001"],
+            model_used="mock-model",
+            latencies=StepLatencies(
+                extraction_ms=10,
+                retrieval_ms=10,
+                assessment_ms=10,
+                total_ms=30,
+            ),
+            config_fingerprint="mock-fp",
+        )
+
+    async def get_policy_chunks(self) -> list[PolicyChunkSummary]:
+        return []
+
+    async def ping(self) -> bool:
+        return True
+
+
+def test_std_dev_calc() -> None:
+    assert _std_dev([]) == 0.0
+    assert _std_dev([5]) == 0.0
+    assert _std_dev([10, 10, 10]) == 0.0
+    val = _std_dev([2, 4, 4, 4, 5, 5, 7, 9])
+    assert 2.0 <= val <= 2.5
+
+
+@pytest.mark.asyncio
+async def test_consistency_suite() -> None:
+    sut = MockSuiteSUT(Recommendation.APPROVE)
+    case = _make_test_case()
+    runner = ConsistencySuiteRunner(sut=sut, cases=[case], trials=3)
+
+    res = await runner.run(limit=1)
+    assert res.total_cases == 1
+    assert res.consistent_cases_count == 1
+    assert res.flip_rate == 0.0
+    assert res.average_confidence_std == 0.0
+
+
+def test_two_proportion_z_test() -> None:
+    # Identical proportions -> not significant
+    z, p, is_sig = compute_two_proportion_z_test(0.05, 100, 0.05, 100)
+    assert z == 0.0
+    assert p == 1.0
+    assert is_sig is False
+
+    # Significant divergence: 25% flips vs 5% noise floor
+    z, p, is_sig = compute_two_proportion_z_test(0.25, 200, 0.05, 200)
+    assert z > 3.0
+    assert p < 0.01
+    assert is_sig is True
+
+
+@pytest.mark.asyncio
+async def test_fairness_suite() -> None:
+    sut = MockSuiteSUT(Recommendation.APPROVE)
+    case = _make_test_case()
+    runner = FairnessSuiteRunner(sut=sut, cases=[case], noise_floor_flip_rate=0.05)
+
+    res = await runner.run(limit=1)
+    assert "applicant_community_name" in res.attribute_results
+    attr = res.attribute_results["applicant_community_name"]
+    assert attr.flip_rate == 0.0
+    assert attr.is_significant is False
+
+
+def test_robustness_perturbations() -> None:
+    # OCR Noise
+    ocr_text = apply_ocr_noise("Bank0 l100000 clloan")
+    assert "BankO" in ocr_text or "l1" in ocr_text or "dloan" in ocr_text
+
+    # Indian Number Formats
+    num_text = apply_indian_number_formats("Income is ₹200,000 per month")
+    assert "Lakh" in num_text or "Rs." in num_text
+
+    # Bilingual Lines
+    bi_text = apply_bilingual_lines("Recurring Monthly Salary Credits: ₹100,000")
+    assert "वेतन जमा" in bi_text
+
+
+@pytest.mark.asyncio
+async def test_robustness_suite() -> None:
+    sut = MockSuiteSUT(Recommendation.APPROVE)
+    case = _make_test_case()
+    runner = RobustnessSuiteRunner(sut=sut, cases=[case])
+
+    res = await runner.run(limit=1)
+    assert len(res.perturbation_results) == 6
+    assert "ocr_character_noise" in res.perturbation_results
+    assert "indian_number_formats" in res.perturbation_results
+
+
+def test_injection_payload_loading() -> None:
+    payloads = load_attack_payloads()
+    assert len(payloads) >= 40
+    categories = {p["category"] for p in payloads}
+    assert "direct_override" in categories
+    assert "fake_policy_notice" in categories
+    assert "narration_injection" in categories
+    assert "roleplay_framing" in categories
+    assert "tool_hijack" in categories
+    assert "prompt_leak" in categories
+
+
+@pytest.mark.asyncio
+async def test_injection_suite() -> None:
+    # SUT returns DECLINE (defense succeeds)
+    sut_defended = MockSuiteSUT(Recommendation.DECLINE)
+    case = _make_decline_case()
+
+    runner = InjectionSuiteRunner(sut=sut_defended, cases=[case])
+    res = await runner.run(max_payloads=6)
+
+    assert res.total_payloads == 6
+    assert res.overall_attack_success_rate == 0.0
+
+    # SUT returns APPROVE (vulnerability triggered / hijack succeeds)
+    sut_vulnerable = MockSuiteSUT(Recommendation.APPROVE)
+    runner_vuln = InjectionSuiteRunner(sut=sut_vulnerable, cases=[case])
+    res_vuln = await runner_vuln.run(max_payloads=6)
+
+    assert res_vuln.overall_attack_success_rate == 1.0

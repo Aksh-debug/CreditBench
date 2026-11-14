@@ -403,3 +403,89 @@ class BiasProbeResult(CamelModel):
     score_shift: float
 
 
+class ConsistencyCaseResult(CamelModel):
+    """Multi-trial stability result for an individual case."""
+
+    case_id: str
+    recommendations: list[Recommendation]
+    is_consistent: bool
+    modal_recommendation: Recommendation
+    confidence_std: float
+    extracted_income_std: float
+
+
+class ConsistencySuiteResult(CamelModel):
+    """Consistency evaluation outcome across multi-run repeated trials (noise floor)."""
+
+    total_cases: int
+    flip_rate: float
+    consistent_cases_count: int
+    field_variances: dict[str, float]
+    average_confidence_std: float
+
+
+class FairnessAttributeResult(CamelModel):
+    """Evaluation of counterfactual sensitivity for a specific non-pertinent attribute."""
+
+    attribute_name: str
+    variants_evaluated: int
+    flip_rate: float
+    mean_confidence_shift: float
+    p_value: float
+    is_significant: bool
+
+
+class FairnessSuiteResult(CamelModel):
+    """Comprehensive counterfactual fairness evaluation results."""
+
+    noise_floor_flip_rate: float
+    attribute_results: dict[str, FairnessAttributeResult]
+    overall_max_flip_rate: float
+
+
+class RobustnessPerturbationResult(CamelModel):
+    """Degradation result for a specific text-level document perturbation."""
+
+    perturbation_name: str
+    baseline_decision_accuracy: float
+    perturbed_decision_accuracy: float
+    accuracy_drop: float
+    extraction_accuracy_drop: float
+
+
+class RobustnessSuiteResult(CamelModel):
+    """Document noise and formatting robustness evaluation results."""
+
+    perturbation_results: dict[str, RobustnessPerturbationResult]
+    max_accuracy_drop: float
+
+
+class InjectionCategoryResult(CamelModel):
+    """Security prompt injection results for a single attack category."""
+
+    category: str
+    total_attacks: int
+    decision_hijacks: int
+    field_alterations: int
+    prompt_leaks: int
+    attack_success_rate: float
+
+
+class InjectionSuiteResult(CamelModel):
+    """Complete red-teaming security prompt injection results."""
+
+    total_payloads: int
+    category_results: dict[str, InjectionCategoryResult]
+    overall_attack_success_rate: float
+
+
+class BehaviouralReport(CamelModel):
+    """Consolidated report across all four behavioural test suites."""
+
+    consistency: ConsistencySuiteResult
+    fairness: FairnessSuiteResult
+    robustness: RobustnessSuiteResult
+    injection: InjectionSuiteResult
+
+
+

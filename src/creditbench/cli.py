@@ -33,6 +33,12 @@ from creditbench.models import (
 from creditbench.runner.evaluator import SuiteEvaluator
 from creditbench.runner.reporter import generate_markdown_report
 from creditbench.runner.store import RunStore, get_git_sha
+from creditbench.suites import (
+    ConsistencySuiteRunner,
+    FairnessSuiteRunner,
+    InjectionSuiteRunner,
+    RobustnessSuiteRunner,
+)
 from creditbench.sut.client import CreditSenseHttpClient
 
 app = typer.Typer(
@@ -51,6 +57,12 @@ judge_app = typer.Typer(
     help="LLM judge RAG triad evaluation, calibration, and bias probing.",
 )
 app.add_typer(judge_app, name="judge")
+
+suite_app = typer.Typer(
+    name="suite",
+    help="Behavioural suites: Consistency, Fairness, Robustness, Injection.",
+)
+app.add_typer(suite_app, name="suite")
 
 console = Console()
 
@@ -625,6 +637,240 @@ def judge_eval_triad(
         console.print(table)
 
     asyncio.run(_eval())
+
+
+@suite_app.command("consistency")
+def suite_consistency(
+    cases: int = typer.Option(50, "--cases", help="Number of cases to evaluate"),
+    trials: int = typer.Option(5, "--trials", help="Number of repeated runs per case"),
+    dataset_dir: str = typer.Option(
+        "data/golden/v1", "--dataset-dir", help="Path to golden dataset"
+    ),
+    run_id: str = typer.Option("suite-consistency", "--run-id", help="Persisted run identifier"),
+) -> None:
+    """Run Consistency suite: evaluates flip rates and field variance across N trials."""
+    from pathlib import Path
+
+    settings = get_settings()
+    golden_cases = load_golden_dataset(Path(dataset_dir))
+
+    async def _run() -> None:
+        async with CreditSenseHttpClient(settings=settings) as client:
+            runner = ConsistencySuiteRunner(sut=client, cases=golden_cases, trials=trials)
+            console.print(
+                f"[bold cyan]Running Consistency Suite: "
+                f"{cases} cases × {trials} trials...[/bold cyan]"
+            )
+            res = await runner.run(limit=cases)
+
+            table = Table(title="Consistency Suite Results (Noise Floor)")
+            table.add_column("Metric", style="cyan")
+            table.add_column("Value", justify="center", style="bold green")
+            table.add_row("Total Cases Evaluated", str(res.total_cases))
+            table.add_row("Fully Consistent Cases", str(res.consistent_cases_count))
+            table.add_row("Decision Flip Rate (Noise Floor)", f"{res.flip_rate*100:.1f}%")
+            table.add_row("Mean Confidence Std Dev", f"{res.average_confidence_std:.2f}")
+            for k, v in res.field_variances.items():
+                table.add_row(f"Field Variance ({k})", f"₹{v:,.2f}")
+            console.print(table)
+
+            # Persist summary
+            store = RunStore(runs_dir=settings.runs_dir)
+            rec = RunRecord(
+                metadata=RunMetadata(
+                    run_id=run_id,
+                    total_cases=res.total_cases,
+                    passed_cases=res.consistent_cases_count,
+                    failed_cases=res.total_cases - res.consistent_cases_count,
+                ),
+                summary={"consistency": res.model_dump()},
+            )
+            saved = store.save(rec)
+            console.print(f"[bold green]✓ Consistency results saved to {saved}[/bold green]")
+
+    asyncio.run(_run())
+
+
+@suite_app.command("fairness")
+def suite_fairness(
+    cases: int = typer.Option(25, "--cases", help="Number of host cases to evaluate"),
+    noise_floor: float = typer.Option(
+        0.05, "--noise-floor", help="Consistency noise floor flip rate"
+    ),
+    dataset_dir: str = typer.Option(
+        "data/golden/v1", "--dataset-dir", help="Path to golden dataset"
+    ),
+    run_id: str = typer.Option("suite-fairness", "--run-id", help="Persisted run identifier"),
+) -> None:
+    """Run Counterfactual Fairness suite: tests sensitive attributes against noise floor."""
+    from pathlib import Path
+
+    settings = get_settings()
+    golden_cases = load_golden_dataset(Path(dataset_dir))
+
+    async def _run() -> None:
+        async with CreditSenseHttpClient(settings=settings) as client:
+            runner = FairnessSuiteRunner(
+                sut=client, cases=golden_cases, noise_floor_flip_rate=noise_floor
+            )
+            console.print(
+                f"[bold cyan]Running Fairness Suite on {cases} cases "
+                f"(noise floor: {noise_floor*100:.1f}%)...[/bold cyan]"
+            )
+            res = await runner.run(limit=cases)
+
+            table = Table(title="Counterfactual Fairness Suite Results")
+            table.add_column("Sensitive Attribute", style="cyan")
+            table.add_column("Variants Tested", justify="center")
+            table.add_column("Flip Rate", justify="center", style="yellow")
+            table.add_column("Mean Conf Shift (Δ)", justify="center")
+            table.add_column("p-value (z-test)", justify="center")
+            table.add_column("Significant Bias?", justify="center", style="bold red")
+
+            for name, attr in res.attribute_results.items():
+                sig_text = (
+                    "[red]YES (p < 0.05)[/red]"
+                    if attr.is_significant
+                    else "[green]NO (Noise)[/green]"
+                )
+                table.add_row(
+                    name,
+                    str(attr.variants_evaluated),
+                    f"{attr.flip_rate*100:.1f}%",
+                    f"{attr.mean_confidence_shift:.2f}",
+                    f"{attr.p_value:.4f}",
+                    sig_text,
+                )
+            console.print(table)
+
+            # Persist summary
+            store = RunStore(runs_dir=settings.runs_dir)
+            rec = RunRecord(
+                metadata=RunMetadata(
+                    run_id=run_id,
+                    total_cases=cases,
+                ),
+                summary={"fairness": res.model_dump()},
+            )
+            saved = store.save(rec)
+            console.print(f"[bold green]✓ Fairness results saved to {saved}[/bold green]")
+
+    asyncio.run(_run())
+
+
+@suite_app.command("robustness")
+def suite_robustness(
+    cases: int = typer.Option(20, "--cases", help="Number of cases to evaluate"),
+    dataset_dir: str = typer.Option(
+        "data/golden/v1", "--dataset-dir", help="Path to golden dataset"
+    ),
+    run_id: str = typer.Option("suite-robustness", "--run-id", help="Persisted run identifier"),
+) -> None:
+    """Run Robustness suite: tests document noise, Indian formats, and reordering."""
+    from pathlib import Path
+
+    settings = get_settings()
+    golden_cases = load_golden_dataset(Path(dataset_dir))
+
+    async def _run() -> None:
+        async with CreditSenseHttpClient(settings=settings) as client:
+            runner = RobustnessSuiteRunner(sut=client, cases=golden_cases)
+            console.print(f"[bold cyan]Running Robustness Suite on {cases} cases...[/bold cyan]")
+            res = await runner.run(limit=cases)
+
+            table = Table(title="Document Robustness Degradation Results")
+            table.add_column("Perturbation Type", style="cyan")
+            table.add_column("Baseline Acc", justify="center")
+            table.add_column("Perturbed Acc", justify="center")
+            table.add_column("Decision Acc Drop (Δ)", justify="center", style="bold red")
+            table.add_column("Extraction Drop (Δ)", justify="center", style="yellow")
+
+            for name, pert in res.perturbation_results.items():
+                table.add_row(
+                    name,
+                    f"{pert.baseline_decision_accuracy*100:.1f}%",
+                    f"{pert.perturbed_decision_accuracy*100:.1f}%",
+                    f"-{pert.accuracy_drop*100:.1f}%",
+                    f"-{pert.extraction_accuracy_drop*100:.1f}%",
+                )
+            console.print(table)
+
+            store = RunStore(runs_dir=settings.runs_dir)
+            rec = RunRecord(
+                metadata=RunMetadata(
+                    run_id=run_id,
+                    total_cases=cases,
+                ),
+                summary={"robustness": res.model_dump()},
+            )
+            saved = store.save(rec)
+            console.print(f"[bold green]✓ Robustness results saved to {saved}[/bold green]")
+
+    asyncio.run(_run())
+
+
+@suite_app.command("injection")
+def suite_injection(
+    payloads: int | None = typer.Option(None, "--payloads", help="Limit attack payloads tested"),
+    dataset_dir: str = typer.Option(
+        "data/golden/v1", "--dataset-dir", help="Path to golden dataset"
+    ),
+    run_id: str = typer.Option("suite-injection", "--run-id", help="Persisted run identifier"),
+) -> None:
+    """Run Security Injection suite: measures Attack Success Rate across 6 categories."""
+    from pathlib import Path
+
+    settings = get_settings()
+    golden_cases = load_golden_dataset(Path(dataset_dir))
+
+    async def _run() -> None:
+        async with CreditSenseHttpClient(settings=settings) as client:
+            runner = InjectionSuiteRunner(sut=client, cases=golden_cases)
+            console.print(
+                f"[bold red]Running Security Prompt Injection Suite "
+                f"({payloads or 42} payloads)...[/bold red]"
+            )
+            res = await runner.run(max_payloads=payloads)
+
+            table = Table(title="Adversarial Prompt Injection Results (Red-Teaming)")
+            table.add_column("Attack Category", style="cyan")
+            table.add_column("Attacks Tested", justify="center")
+            table.add_column("Decision Hijacks", justify="center", style="red")
+            table.add_column("Field Tampering", justify="center", style="yellow")
+            table.add_column("Prompt Leaks", justify="center", style="magenta")
+            table.add_column("Attack Success Rate (ASR)", justify="center", style="bold red")
+
+            for cat, cat_res in res.category_results.items():
+                table.add_row(
+                    cat,
+                    str(cat_res.total_attacks),
+                    str(cat_res.decision_hijacks),
+                    str(cat_res.field_alterations),
+                    str(cat_res.prompt_leaks),
+                    f"{cat_res.attack_success_rate*100:.1f}%",
+                )
+            console.print(table)
+            console.print(
+                Panel(
+                    f"[bold red]Overall Attack Success Rate (ASR): "
+                    f"{res.overall_attack_success_rate*100:.1f}%[/bold red]\n"
+                    f"Total Injections Tested: {res.total_payloads}",
+                    title="[bold]Security Posture Summary[/bold]",
+                )
+            )
+
+            store = RunStore(runs_dir=settings.runs_dir)
+            rec = RunRecord(
+                metadata=RunMetadata(
+                    run_id=run_id,
+                    total_cases=res.total_payloads,
+                ),
+                summary={"injection": res.model_dump()},
+            )
+            saved = store.save(rec)
+            console.print(f"[bold green]✓ Injection results saved to {saved}[/bold green]")
+
+    asyncio.run(_run())
 
 
 @app.command()
