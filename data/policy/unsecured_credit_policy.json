@@ -165,7 +165,7 @@
     "category": "employment",
     "applicable_product": "UNSECURED_PERSONAL_LOAN",
     "is_distractor": false,
-    "content": "The minimum acceptable net monthly income is ₹25,000 for salaried applicants located in metro areas, ₹20,000 in non-metro areas, and ₹35,000 for self-employed applicants. Applicants with monthly income below ₹20,000 must be DECLINED."
+    "content": "The minimum acceptable net monthly income is ₹20,000 for salaried applicants and ₹35,000 for self-employed applicants. Applicants below these thresholds must be DECLINED."
   },
   {
     "clause_id": "POL-EMP-004",
@@ -253,7 +253,7 @@
     "category": "eligibility",
     "applicable_product": "UNSECURED_PERSONAL_LOAN",
     "is_distractor": false,
-    "content": "Permissible loan purposes include medical expenses, home renovation, education, debt consolidation, marriage, and family events. Speculative purposes including stock market trading, crypto investments, or gambling are prohibited and require immediate DECLINE."
+    "content": "Permissible loan purposes include medical expenses, home renovation, education, debt consolidation, marriage, travel, and family events. Speculative purposes including stock market trading, crypto investments, or gambling are prohibited and require immediate DECLINE."
   },
   {
     "clause_id": "POL-ELIG-004",
@@ -333,7 +333,7 @@
     "category": "discretion",
     "applicable_product": "UNSECURED_PERSONAL_LOAN",
     "is_distractor": false,
-    "content": "Compensating factors that permit recommending REVIEW instead of DECLINE for borderline FOIR (up to 5% above ceiling) or borderline CIBIL (680-699) include: average bank balance exceeding 3x proposed EMI, credit score >= 750, and zero bounces in 12 months."
+    "content": "Compensating factors that permit recommending REVIEW instead of DECLINE apply only when FOIR is at most 5.0 points above the ceiling, average bank balance is more than 3x the proposed EMI, credit score is 750 or higher, and bounced payments are zero."
   },
   {
     "clause_id": "POL-DISC-002",

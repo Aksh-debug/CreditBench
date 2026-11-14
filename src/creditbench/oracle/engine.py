@@ -42,14 +42,26 @@ def evaluate_policy(
         triggered.append("POL-LIM-004")
         reviews.append("Tenure below 6 months minimum")
 
+    # 2.5 Loan Purpose Permissibility (POL-ELIG-003)
+    purpose_lower = (application.purpose or "").lower()
+    prohibited_keywords = ["stock", "trading", "crypto", "gambling", "speculative", "speculation"]
+    if any(k in purpose_lower for k in prohibited_keywords):
+        triggered.append("POL-ELIG-003")
+        hard_declines.append(f"Prohibited speculative loan purpose: {application.purpose}")
+
     # 3. Income Assessment
+    is_self_employed = (profile.employment_type or "").upper() == "SELF_EMPLOYED"
+    income_floor = 35_000 if is_self_employed else 20_000
     income = profile.monthly_income
     if income is None:
         triggered.append("POL-DOC-001")
         reviews.append("Monthly income is absent or unverified")
-    elif income < 20_000:
+    elif income < income_floor:
         triggered.append("POL-EMP-003")
-        hard_declines.append("Net monthly income below absolute ₹20,000 floor")
+        hard_declines.append(
+            f"Net monthly income below ₹{income_floor:,d} floor "
+            f"for {'self-employed' if is_self_employed else 'salaried'} applicants"
+        )
     else:
         # Multiple of income checks
         if application.amount_requested > 15 * income:
@@ -110,13 +122,13 @@ def evaluate_policy(
             hard_declines.append(f"FOIR ({foir}%) exceeds hard ceiling of {foir_hard_cap}%")
         elif foir > foir_ceiling:
             triggered.append(clause_foir)
-            # Evaluate compensating factors
-            required_bal_mult = 4.0 if is_self_employed else 3.0
-            has_balance = (balance or 0) >= required_bal_mult * proposed_emi
+            # Evaluate compensating factors (POL-DISC-001)
+            within_margin = (foir - foir_ceiling) <= 5.0
+            has_balance = (balance or 0) > 3.0 * proposed_emi
             has_bureau = (score or 0) >= 750
-            clean_bounces = (bounces or 0) <= 2
+            clean_bounces = (bounces or 0) == 0
 
-            if has_balance and has_bureau and clean_bounces:
+            if within_margin and has_balance and has_bureau and clean_bounces:
                 triggered.append("POL-DISC-001")
                 discretionary_decline = True
                 reviews.append(
