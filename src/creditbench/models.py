@@ -422,6 +422,8 @@ class ConsistencySuiteResult(CamelModel):
     consistent_cases_count: int
     field_variances: dict[str, float]
     average_confidence_std: float
+    trials: int = 5
+    total_trials: int = 0
 
 
 class FairnessAttributeResult(CamelModel):

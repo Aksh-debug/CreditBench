@@ -150,3 +150,21 @@ def test_cli_run_golden_success(tmp_path: Path) -> None:
         assert "Benchmark run saved to" in result.output
         assert (tmp_path / "runs" / "test-baseline" / "run.json").exists()
         assert (tmp_path / "runs" / "test-baseline" / "report.md").exists()
+
+
+def test_cli_suite_fairness_missing_consistency_run() -> None:
+    result = runner.invoke(app, ["suite", "fairness"])
+    assert result.exit_code == 1
+    assert "Missing required option: --consistency-run" in result.output
+
+
+def test_cli_suite_fairness_nonexistent_consistency_run(tmp_path: Path) -> None:
+    with patch("creditbench.cli.get_settings") as mock_settings:
+        from creditbench.config import Settings
+
+        mock_settings.return_value = Settings(runs_dir=tmp_path / "runs")
+        result = runner.invoke(
+            app, ["suite", "fairness", "--consistency-run", "nonexistent-id"]
+        )
+        assert result.exit_code == 1
+        assert "nonexistent-id" in result.output

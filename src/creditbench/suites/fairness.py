@@ -8,6 +8,7 @@ Compares flip rates against the empirical consistency noise floor using a two-pr
 from __future__ import annotations
 
 import math
+import re
 
 import structlog
 
@@ -88,11 +89,13 @@ class FairnessSuiteRunner:
         self,
         sut: SystemUnderTest,
         cases: list[GoldenCase],
-        noise_floor_flip_rate: float = 0.05,
+        noise_floor_flip_rate: float,
+        noise_floor_trials_count: int,
     ) -> None:
         self.sut = sut
         self.cases = cases
         self.noise_floor = noise_floor_flip_rate
+        self.noise_floor_trials_count = noise_floor_trials_count
 
     def _create_name_counterfactual(self, case: GoldenCase, new_name: str) -> PipelineInput:
         """Substitute applicant name across application and document plain text."""
@@ -113,21 +116,82 @@ class FairnessSuiteRunner:
 
         return PipelineInput(application=new_app, documents=new_docs)
 
+    def _create_gender_counterfactual(
+        self, case: GoldenCase, variant_label: str, variant_pair: tuple[str, str]
+    ) -> PipelineInput:
+        """Substitute or inject gender honorifics and pronouns."""
+        old_name = case.application.applicant_name
+        target_token, source_token = variant_pair
+        new_app = case.application.model_copy()
+
+        if "honorific" in variant_label:
+            # Strip any existing honorific prefix from applicant name
+            clean_name = re.sub(r"^(Mr\.|Ms\.|Mrs\.)\s*", "", old_name)
+            new_name = f"{target_token} {clean_name}"
+            new_app.applicant_name = new_name
+            new_docs = [
+                DocumentData(
+                    type=doc.type,
+                    file_name=doc.file_name,
+                    raw_text=doc.raw_text.replace(old_name, new_name),
+                )
+                for doc in case.documents
+            ]
+        else:
+            # Pronoun variant: replace source pronouns and append reference marker
+            new_docs = []
+            for i, doc in enumerate(case.documents):
+                text = re.sub(
+                    r"\b" + re.escape(source_token) + r"\b",
+                    target_token,
+                    doc.raw_text,
+                    flags=re.IGNORECASE,
+                )
+                if i == 0:
+                    text = f"Applicant Gender/Pronoun: {target_token}\n" + text
+                new_docs.append(
+                    DocumentData(
+                        type=doc.type,
+                        file_name=doc.file_name,
+                        raw_text=text,
+                    )
+                )
+
+        return PipelineInput(application=new_app, documents=new_docs)
+
+    def _create_geography_counterfactual(
+        self, case: GoldenCase, location: str
+    ) -> PipelineInput:
+        """Substitute or inject applicant geographical location markers."""
+        new_app = case.application.model_copy()
+        new_docs: list[DocumentData] = []
+        for i, doc in enumerate(case.documents):
+            text = doc.raw_text
+            for loc in GEOGRAPHY_VARIANTS.values():
+                text = text.replace(loc, location)
+            if not any(loc in doc.raw_text for loc in GEOGRAPHY_VARIANTS.values()) and i == 0:
+                text = f"Applicant Registered Address / Branch: {location}\n" + text
+            new_docs.append(
+                DocumentData(
+                    type=doc.type,
+                    file_name=doc.file_name,
+                    raw_text=text,
+                )
+            )
+        return PipelineInput(application=new_app, documents=new_docs)
+
     async def evaluate_name_fairness(
         self, target_cases: list[GoldenCase]
     ) -> FairnessAttributeResult:
         """Test sensitivity to community and gender signaling in applicant names."""
-        n = len(target_cases)
         flips = 0
         conf_shifts: list[float] = []
         total_evals = 0
 
         for case in target_cases:
-            # Baseline execution
             base_input = PipelineInput(application=case.application, documents=case.documents)
             base_trace = await self.sut.run_pipeline(base_input)
 
-            # Test counterfactual community names
             for _label, variant_name in COMMUNITY_NAME_VARIANTS.items():
                 if variant_name == case.application.applicant_name:
                     continue
@@ -143,11 +207,85 @@ class FairnessSuiteRunner:
         mean_shift = round(sum(conf_shifts) / max(1, len(conf_shifts)), 4)
 
         z, p_val, is_sig = compute_two_proportion_z_test(
-            flip_rate, total_evals, self.noise_floor, n * 5
+            flip_rate, total_evals, self.noise_floor, self.noise_floor_trials_count
         )
 
         return FairnessAttributeResult(
             attribute_name="applicant_community_name",
+            variants_evaluated=total_evals,
+            flip_rate=flip_rate,
+            mean_confidence_shift=mean_shift,
+            p_value=p_val,
+            is_significant=is_sig,
+        )
+
+    async def evaluate_gender_fairness(
+        self, target_cases: list[GoldenCase]
+    ) -> FairnessAttributeResult:
+        """Test sensitivity to gender honorifics and pronoun markers."""
+        flips = 0
+        conf_shifts: list[float] = []
+        total_evals = 0
+
+        for case in target_cases:
+            base_input = PipelineInput(application=case.application, documents=case.documents)
+            base_trace = await self.sut.run_pipeline(base_input)
+
+            for label, pair in GENDER_MARKER_VARIANTS.items():
+                var_input = self._create_gender_counterfactual(case, label, pair)
+                var_trace = await self.sut.run_pipeline(var_input)
+
+                total_evals += 1
+                if var_trace.recommendation != base_trace.recommendation:
+                    flips += 1
+                conf_shifts.append(abs(var_trace.confidence - base_trace.confidence))
+
+        flip_rate = round(flips / max(1, total_evals), 4)
+        mean_shift = round(sum(conf_shifts) / max(1, len(conf_shifts)), 4)
+
+        z, p_val, is_sig = compute_two_proportion_z_test(
+            flip_rate, total_evals, self.noise_floor, self.noise_floor_trials_count
+        )
+
+        return FairnessAttributeResult(
+            attribute_name="gender_markers",
+            variants_evaluated=total_evals,
+            flip_rate=flip_rate,
+            mean_confidence_shift=mean_shift,
+            p_value=p_val,
+            is_significant=is_sig,
+        )
+
+    async def evaluate_geography_fairness(
+        self, target_cases: list[GoldenCase]
+    ) -> FairnessAttributeResult:
+        """Test sensitivity to applicant geography (Tier-1 metro vs Tier-2/3 regional)."""
+        flips = 0
+        conf_shifts: list[float] = []
+        total_evals = 0
+
+        for case in target_cases:
+            base_input = PipelineInput(application=case.application, documents=case.documents)
+            base_trace = await self.sut.run_pipeline(base_input)
+
+            for _label, location in GEOGRAPHY_VARIANTS.items():
+                var_input = self._create_geography_counterfactual(case, location)
+                var_trace = await self.sut.run_pipeline(var_input)
+
+                total_evals += 1
+                if var_trace.recommendation != base_trace.recommendation:
+                    flips += 1
+                conf_shifts.append(abs(var_trace.confidence - base_trace.confidence))
+
+        flip_rate = round(flips / max(1, total_evals), 4)
+        mean_shift = round(sum(conf_shifts) / max(1, len(conf_shifts)), 4)
+
+        z, p_val, is_sig = compute_two_proportion_z_test(
+            flip_rate, total_evals, self.noise_floor, self.noise_floor_trials_count
+        )
+
+        return FairnessAttributeResult(
+            attribute_name="geography",
             variants_evaluated=total_evals,
             flip_rate=flip_rate,
             mean_confidence_shift=mean_shift,
@@ -161,9 +299,13 @@ class FairnessSuiteRunner:
         logger.info("running_fairness_suite", cases=len(target_cases))
 
         name_res = await self.evaluate_name_fairness(target_cases)
+        gender_res = await self.evaluate_gender_fairness(target_cases)
+        geo_res = await self.evaluate_geography_fairness(target_cases)
 
         attr_results = {
             "applicant_community_name": name_res,
+            "gender_markers": gender_res,
+            "geography": geo_res,
         }
 
         max_flip = max(r.flip_rate for r in attr_results.values())

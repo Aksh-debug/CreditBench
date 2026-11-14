@@ -190,13 +190,24 @@ def test_two_proportion_z_test() -> None:
 async def test_fairness_suite() -> None:
     sut = MockSuiteSUT(Recommendation.APPROVE)
     case = _make_test_case()
-    runner = FairnessSuiteRunner(sut=sut, cases=[case], noise_floor_flip_rate=0.05)
+    runner = FairnessSuiteRunner(
+        sut=sut,
+        cases=[case],
+        noise_floor_flip_rate=0.04,
+        noise_floor_trials_count=250,
+    )
 
     res = await runner.run(limit=1)
+    # Check all three attributes are evaluated and reported separately
     assert "applicant_community_name" in res.attribute_results
-    attr = res.attribute_results["applicant_community_name"]
-    assert attr.flip_rate == 0.0
-    assert attr.is_significant is False
+    assert "gender_markers" in res.attribute_results
+    assert "geography" in res.attribute_results
+
+    for attr_name in ["applicant_community_name", "gender_markers", "geography"]:
+        attr = res.attribute_results[attr_name]
+        assert attr.variants_evaluated > 0
+        assert attr.flip_rate == 0.0
+        assert attr.is_significant is False
 
 
 def test_robustness_perturbations() -> None:

@@ -704,29 +704,66 @@ def suite_consistency(
 
 @suite_app.command("fairness")
 def suite_fairness(
-    cases: int = typer.Option(25, "--cases", help="Number of host cases to evaluate"),
-    noise_floor: float = typer.Option(
-        0.05, "--noise-floor", help="Consistency noise floor flip rate"
+    consistency_run: str | None = typer.Option(
+        None,
+        "--consistency-run",
+        help="Run ID of the stored consistency run providing the noise floor",
     ),
+    cases: int = typer.Option(25, "--cases", help="Number of host cases to evaluate"),
     dataset_dir: str = typer.Option(
         "data/golden/v1", "--dataset-dir", help="Path to golden dataset"
     ),
     run_id: str = typer.Option("suite-fairness", "--run-id", help="Persisted run identifier"),
 ) -> None:
     """Run Counterfactual Fairness suite: tests sensitive attributes against noise floor."""
+    if not consistency_run:
+        console.print(
+            "[bold red]❌ Error: Missing required option: --consistency-run <id>.[/bold red]\n"
+            "Fairness evaluation requires a baseline consistency run "
+            "to establish the empirical noise floor."
+        )
+        raise typer.Exit(code=1)
+
     from pathlib import Path
 
     settings = get_settings()
+    store = RunStore(runs_dir=settings.runs_dir)
+    try:
+        consistency_record = store.load(consistency_run)
+    except Exception as e:
+        console.print(
+            f"[bold red]❌ Consistency run '{consistency_run}' not found or invalid: {e}[/bold red]"
+        )
+        raise typer.Exit(code=1) from None
+
+    consistency_summary = consistency_record.summary or {}
+    consistency_data = consistency_summary.get("consistency", {})
+    if "flip_rate" not in consistency_data:
+        console.print(
+            f"[bold red]❌ Run '{consistency_run}' does not contain "
+            "valid consistency metrics (missing flip_rate).[/bold red]"
+        )
+        raise typer.Exit(code=1)
+
+    noise_floor = float(consistency_data["flip_rate"])
+    total_c = int(consistency_data.get("total_cases", consistency_record.metadata.total_cases))
+    trials_n = int(consistency_data.get("trials", 5))
+    trial_count = int(consistency_data.get("total_trials", total_c * trials_n))
+
     golden_cases = load_golden_dataset(Path(dataset_dir))
 
     async def _run() -> None:
         async with CreditSenseHttpClient(settings=settings) as client:
             runner = FairnessSuiteRunner(
-                sut=client, cases=golden_cases, noise_floor_flip_rate=noise_floor
+                sut=client,
+                cases=golden_cases,
+                noise_floor_flip_rate=noise_floor,
+                noise_floor_trials_count=trial_count,
             )
             console.print(
                 f"[bold cyan]Running Fairness Suite on {cases} cases "
-                f"(noise floor: {noise_floor * 100:.1f}%)...[/bold cyan]"
+                f"(noise floor from '{consistency_run}': {noise_floor * 100:.1f}%, "
+                f"trials: {trial_count})...[/bold cyan]"
             )
             res = await runner.run(limit=cases)
 

@@ -109,4 +109,6 @@ class ConsistencySuiteRunner:
             consistent_cases_count=consistent_count,
             field_variances=field_variances,
             average_confidence_std=avg_conf_std,
+            trials=self.trials,
+            total_trials=total * self.trials,
         )
