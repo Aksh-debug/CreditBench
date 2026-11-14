@@ -1,5 +1,6 @@
 """Tests for Typer CLI commands."""
 
+from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
 from typer.testing import CliRunner
@@ -82,3 +83,70 @@ def test_cli_ping_success() -> None:
         assert "Anjali Mehta" in result.output
         assert "APPROVE" in result.output
         assert "92,000" in result.output
+
+
+def test_cli_run_golden_unreachable() -> None:
+    with patch("creditbench.cli.CreditSenseHttpClient.ping", new_callable=AsyncMock) as mock_ping:
+        mock_ping.return_value = False
+        result = runner.invoke(app, ["run", "golden", "--cases", "1", "--yes"])
+        assert result.exit_code == 1
+        assert "Could not connect to CreditSense" in result.output
+
+
+def test_cli_run_golden_success(tmp_path: Path) -> None:
+    mock_trace = PipelineTrace(
+        application=ApplicationData(
+            applicant_name="Varun Deshmukh",
+            amount_requested=300000,
+            tenure_months=36,
+            purpose="Renovation",
+        ),
+        extracted=ExtractedData(
+            monthly_income=80000,
+            monthly_obligations=10000,
+            average_bank_balance=50000,
+            bounced_payments=0,
+            employment_type="SALARIED",
+            credit_score=750,
+        ),
+        retrieval_query="Personal loan query",
+        retrieved_chunks=[],
+        reasoning="Income ₹80,000. Proposed EMI of ₹10,326. FOIR of 25.4%.",
+        recommendation=Recommendation.APPROVE,
+        confidence=90,
+        findings=[],
+        cited_policy_ids=[],
+        model_used="llama-3.3-70b-versatile",
+        latencies=StepLatencies(
+            extraction_ms=100,
+            retrieval_ms=50,
+            assessment_ms=150,
+            total_ms=300,
+        ),
+        config_fingerprint="baseline-fp-12345",
+    )
+
+    with (
+        patch("creditbench.cli.CreditSenseHttpClient.ping", new_callable=AsyncMock) as mock_ping,
+        patch(
+            "creditbench.cli.CreditSenseHttpClient.run_pipeline",
+            new_callable=AsyncMock,
+        ) as mock_run,
+        patch("creditbench.cli.get_settings") as mock_settings,
+    ):
+        mock_ping.return_value = True
+        mock_run.return_value = mock_trace
+        from creditbench.config import Settings
+
+        mock_settings.return_value = Settings(runs_dir=tmp_path / "runs")
+
+        result = runner.invoke(
+            app,
+            ["run", "golden", "--cases", "2", "--yes", "--run-id", "test-baseline"],
+        )
+        assert result.exit_code == 0
+        assert "Evaluating 2 cases" in result.output
+        assert "Decision Acceptable Accuracy" in result.output
+        assert "Benchmark run saved to" in result.output
+        assert (tmp_path / "runs" / "test-baseline" / "run.json").exists()
+        assert (tmp_path / "runs" / "test-baseline" / "report.md").exists()

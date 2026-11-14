@@ -223,3 +223,100 @@ class RunRecord(CamelModel):
     metadata: RunMetadata
     traces: list[PipelineTrace] = Field(default_factory=list)
     errors: list[dict[str, Any]] = Field(default_factory=list)
+    summary: dict[str, Any] | None = None
+    case_results: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class ConfidenceInterval(CamelModel):
+    """Bootstrap confidence interval range."""
+
+    low: float
+    high: float
+    confidence: float = 0.95
+
+
+class ErrorAttributionType(StrEnum):
+    """Root cause categorization for incorrect underwriting decisions."""
+
+    NO_ERROR = "no_error"
+    EXTRACTION_ERROR = "extraction_error"
+    ASSESSMENT_RETRIEVAL_ERROR = "assessment_retrieval_error"
+    ANOMALOUS_REGRESSION = "anomalous_regression"
+
+
+class ExtractionEvalResult(CamelModel):
+    """Evaluation of extraction accuracy against ground truth."""
+
+    monthly_income_match: bool
+    monthly_obligations_match: bool
+    average_bank_balance_match: bool
+    bounced_payments_match: bool
+    employment_type_match: bool
+    credit_score_match: bool
+    all_matched: bool
+    matched_count: int
+    total_fields: int = 6
+
+
+class RetrievalEvalResult(CamelModel):
+    """Evaluation of RAG retrieval performance against gold policy clauses."""
+
+    recall_at_k: float
+    precision_at_k: float
+    mrr: float
+    hit: bool
+    k: int = 4
+    gold_count: int
+    retrieved_count: int
+
+
+class DecisionEvalResult(CamelModel):
+    """Evaluation of underwriting recommendation correctness."""
+
+    predicted: Recommendation
+    strictest: Recommendation
+    acceptable: list[Recommendation]
+    is_acceptable: bool
+    is_strict: bool
+    is_false_approval: bool
+    is_false_decline: bool
+
+
+class CitationEvalResult(CamelModel):
+    """Evaluation of finding policy citations against retrieved and gold clauses."""
+
+    total_findings: int
+    grounded_count: int
+    gold_count: int
+    grounded_rate: float
+    gold_rate: float
+
+
+class ArithmeticEvalResult(CamelModel):
+    """Verification of stated mathematical reasoning figures against oracle."""
+
+    stated_emi: int | None = None
+    oracle_emi: int
+    emi_diff: int | None = None
+    emi_match: bool = False
+    stated_foir: float | None = None
+    oracle_foir: float | None = None
+    foir_diff: float | None = None
+    foir_match: bool = False
+
+
+class CaseEvalResult(CamelModel):
+    """Comprehensive evaluation record for a single golden case."""
+
+    case_id: str
+    category: CaseCategory
+    difficulty: CaseDifficulty
+    extraction: ExtractionEvalResult
+    retrieval: RetrievalEvalResult
+    decision: DecisionEvalResult
+    citation: CitationEvalResult
+    arithmetic: ArithmeticEvalResult
+    attribution: ErrorAttributionType
+    e2e_trace: PipelineTrace
+    override_trace: PipelineTrace | None = None
+

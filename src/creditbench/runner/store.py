@@ -36,26 +36,46 @@ class RunStore:
     def __init__(self, runs_dir: Path | None = None) -> None:
         self.runs_dir = runs_dir or get_settings().runs_dir
 
-    def save(self, record: RunRecord) -> Path:
-        """Save a RunRecord as JSON in the runs directory."""
+    def save(self, record: RunRecord, report_markdown: str | None = None) -> Path:
+        """Save a RunRecord as JSON and optional Markdown report in the runs directory."""
         try:
             self.runs_dir.mkdir(parents=True, exist_ok=True)
-            file_path = self.runs_dir / f"{record.metadata.run_id}.json"
+            # Create subfolder for run if saving with report, or flat file
+            run_id = record.metadata.run_id
+            target_dir = self.runs_dir / run_id
+            target_dir.mkdir(parents=True, exist_ok=True)
+
+            file_path = target_dir / "run.json"
             data = record.model_dump(by_alias=True, mode="json")
             with open(file_path, "w", encoding="utf-8") as f:
                 json.dump(data, f, indent=2)
-            logger.info("run_saved", run_id=record.metadata.run_id, path=str(file_path))
-            return file_path
+
+            # Also save legacy flat file for backward compatibility with existing tests
+            flat_path = self.runs_dir / f"{run_id}.json"
+            with open(flat_path, "w", encoding="utf-8") as f:
+                json.dump(data, f, indent=2)
+
+            if report_markdown is not None:
+                report_path = target_dir / "report.md"
+                with open(report_path, "w", encoding="utf-8") as f:
+                    f.write(report_markdown)
+
+            return_path = file_path if report_markdown is not None else flat_path
+            logger.info("run_saved", run_id=run_id, path=str(return_path))
+            return return_path
         except Exception as e:
             raise RunStoreError(f"Failed to persist run {record.metadata.run_id}: {e}") from e
 
     def load(self, run_id: str) -> RunRecord:
         """Load a persisted RunRecord from disk."""
-        file_path = self.runs_dir / f"{run_id}.json"
-        if not file_path.exists():
-            raise RunStoreError(f"Run file not found: {file_path}")
+        flat_path = self.runs_dir / f"{run_id}.json"
+        dir_path = self.runs_dir / run_id / "run.json"
+
+        target_path = dir_path if dir_path.exists() else flat_path
+        if not target_path.exists():
+            raise RunStoreError(f"Run file not found: {flat_path}")
         try:
-            with open(file_path, encoding="utf-8") as f:
+            with open(target_path, encoding="utf-8") as f:
                 data = json.load(f)
             return RunRecord.model_validate(data)
         except Exception as e:
