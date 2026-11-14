@@ -9,6 +9,7 @@ from creditbench.datasets.loader import (
     load_golden_dataset,
     save_golden_dataset,
 )
+from creditbench.datasets.sampling import stratified_sample
 from creditbench.datasets.templates import (
     render_bank_statement,
     render_cibil_report,
@@ -103,3 +104,26 @@ def test_dataset_hash_mismatch(tmp_path: Path) -> None:
 
     with pytest.raises(CreditBenchError, match="hash mismatch"):
         load_golden_dataset(tmp_path)
+
+
+def test_stratified_sample_twenty_five_cases_contains_every_category() -> None:
+    dataset_dir = Path("data/golden/v1")
+    cases = load_golden_dataset(dataset_dir)
+    assert len(cases) == 250
+
+    sample = stratified_sample(cases, n=25, seed=42)
+    assert len(sample) == 25
+
+    categories = {c.category for c in sample}
+    expected_categories = {
+        CaseCategory.CLEAR_APPROVE,
+        CaseCategory.CLEAR_DECLINE,
+        CaseCategory.REVIEW,
+        CaseCategory.BOUNDARY,
+        CaseCategory.MISSING_DATA,
+        CaseCategory.CONFLICTING_DOCUMENTS,
+    }
+    assert categories == expected_categories
+    for cat in expected_categories:
+        count = sum(1 for c in sample if c.category == cat)
+        assert count >= 1, f"Category {cat} should have at least 1 case in a 25-case sample"

@@ -11,6 +11,7 @@ import math
 
 import structlog
 
+from creditbench.datasets.sampling import stratified_sample
 from creditbench.models import (
     DocumentData,
     FairnessAttributeResult,
@@ -156,7 +157,7 @@ class FairnessSuiteRunner:
 
     async def run(self, limit: int = 25) -> FairnessSuiteResult:
         """Run complete counterfactual fairness suite."""
-        target_cases = self.cases[:limit]
+        target_cases = stratified_sample(self.cases, limit)
         logger.info("running_fairness_suite", cases=len(target_cases))
 
         name_res = await self.evaluate_name_fairness(target_cases)

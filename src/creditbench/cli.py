@@ -12,6 +12,7 @@ from rich.table import Table
 from creditbench import __version__
 from creditbench.config import get_settings
 from creditbench.datasets.loader import load_golden_dataset
+from creditbench.datasets.sampling import stratified_sample
 from creditbench.gates import evaluate_gates
 from creditbench.judge.calibration import (
     evaluate_split_calibration,
@@ -291,7 +292,7 @@ def run_golden(
     console.print(f"[bold cyan]Loading golden dataset from {dataset_path}...[/bold cyan]")
     golden_cases = load_golden_dataset(dataset_path)
     if cases is not None:
-        golden_cases = golden_cases[:cases]
+        golden_cases = stratified_sample(golden_cases, cases)
 
     total_eval_cases = len(golden_cases)
     multiplier = 1 if no_override else 2

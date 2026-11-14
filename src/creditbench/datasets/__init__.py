@@ -7,6 +7,7 @@ from creditbench.datasets.loader import (
     load_golden_dataset,
     save_golden_dataset,
 )
+from creditbench.datasets.sampling import stratified_sample
 
 __all__ = [
     "DatasetGenerator",
@@ -14,4 +15,5 @@ __all__ = [
     "export_review_sample",
     "load_golden_dataset",
     "save_golden_dataset",
+    "stratified_sample",
 ]

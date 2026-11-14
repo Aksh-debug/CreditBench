@@ -90,13 +90,16 @@ class CreditSenseHttpClient(SystemUnderTest):
         except Exception as e:
             logger.warning("sut_cache_write_failed", path=str(cache_path), error=str(e))
 
-    async def _post_with_retry(self, endpoint: str, payload: dict[str, Any]) -> dict[str, Any]:
+    async def _post_with_retry(
+        self, endpoint: str, payload: dict[str, Any], use_cache: bool = True
+    ) -> dict[str, Any]:
         """Execute POST request with concurrency throttling, caching, and retries."""
         cache_path = self._get_cache_path(endpoint, payload)
-        cached = self._read_cache(cache_path)
-        if cached is not None:
-            logger.debug("sut_cache_hit", endpoint=endpoint, path=str(cache_path))
-            return cached
+        if use_cache:
+            cached = self._read_cache(cache_path)
+            if cached is not None:
+                logger.debug("sut_cache_hit", endpoint=endpoint, path=str(cache_path))
+                return cached
 
         retrying = AsyncRetrying(
             stop=stop_after_attempt(self.settings.sut_max_retries),
@@ -129,15 +132,18 @@ class CreditSenseHttpClient(SystemUnderTest):
                         )
 
                     data: dict[str, Any] = res.json()
-                    self._write_cache(cache_path, data)
+                    if use_cache:
+                        self._write_cache(cache_path, data)
                     return data
 
         raise SUTError(f"Max retries exhausted for {endpoint}")
 
-    async def run_pipeline(self, input_data: PipelineInput) -> PipelineTrace:
+    async def run_pipeline(
+        self, input_data: PipelineInput, use_cache: bool = True
+    ) -> PipelineTrace:
         """Run the underwriting pipeline statelessly on CreditSense."""
         payload = input_data.model_dump(by_alias=True, exclude_none=True)
-        data = await self._post_with_retry("/api/eval/run", payload)
+        data = await self._post_with_retry("/api/eval/run", payload, use_cache=use_cache)
         return PipelineTrace.model_validate(data)
 
     async def get_policy_chunks(self) -> list[PolicyChunkSummary]:

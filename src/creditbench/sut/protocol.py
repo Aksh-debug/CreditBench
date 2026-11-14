@@ -13,7 +13,9 @@ from creditbench.models import (
 class SystemUnderTest(Protocol):
     """Abstract interface for interacting with the CreditSense underwriting pipeline."""
 
-    async def run_pipeline(self, input_data: PipelineInput) -> PipelineTrace:
+    async def run_pipeline(
+        self, input_data: PipelineInput, use_cache: bool = True
+    ) -> PipelineTrace:
         """Run the underwriting pipeline statelessly and return the intermediate trace."""
         ...
 

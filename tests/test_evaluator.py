@@ -133,7 +133,9 @@ class MockSUT(SystemUnderTest):
     def __init__(self, trace: PipelineTrace) -> None:
         self.trace = trace
 
-    async def run_pipeline(self, input_data: PipelineInput) -> PipelineTrace:
+    async def run_pipeline(
+        self, input_data: PipelineInput, use_cache: bool = True
+    ) -> PipelineTrace:
         return self.trace
 
     async def get_policy_chunks(self) -> list[PolicyChunkSummary]:
@@ -150,7 +152,9 @@ class FailingMockSUT(SystemUnderTest):
         self.trace = trace
         self.failing_applicant_names = failing_applicant_names
 
-    async def run_pipeline(self, input_data: PipelineInput) -> PipelineTrace:
+    async def run_pipeline(
+        self, input_data: PipelineInput, use_cache: bool = True
+    ) -> PipelineTrace:
         if input_data.application.applicant_name in self.failing_applicant_names:
             raise RuntimeError(
                 f"Connection timeout for applicant: {input_data.application.applicant_name}"

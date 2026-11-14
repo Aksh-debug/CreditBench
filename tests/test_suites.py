@@ -88,9 +88,13 @@ class MockSuiteSUT(SystemUnderTest):
     def __init__(self, default_rec: Recommendation = Recommendation.APPROVE) -> None:
         self.default_rec = default_rec
         self.call_count = 0
+        self.use_cache_calls: list[bool] = []
 
-    async def run_pipeline(self, input_data: PipelineInput) -> PipelineTrace:
+    async def run_pipeline(
+        self, input_data: PipelineInput, use_cache: bool = True
+    ) -> PipelineTrace:
         self.call_count += 1
+        self.use_cache_calls.append(use_cache)
         return PipelineTrace(
             application=input_data.application,
             extracted=ExtractedData(
@@ -151,6 +155,21 @@ async def test_consistency_suite() -> None:
     assert res.consistent_cases_count == 1
     assert res.flip_rate == 0.0
     assert res.average_confidence_std == 0.0
+
+
+@pytest.mark.asyncio
+async def test_consistency_trials_bypass_cache() -> None:
+    sut = MockSuiteSUT(Recommendation.APPROVE)
+    case = _make_test_case()
+    runner = ConsistencySuiteRunner(sut=sut, cases=[case], trials=5)
+
+    res = await runner.run(limit=1)
+    assert res.total_cases == 1
+    # Proves 5 trials produce 5 real calls
+    assert sut.call_count == 5
+    # Proves consistency trials pass use_cache=False for every trial and are never served from cache
+    assert len(sut.use_cache_calls) == 5
+    assert all(flag is False for flag in sut.use_cache_calls)
 
 
 def test_two_proportion_z_test() -> None:

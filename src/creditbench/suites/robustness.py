@@ -12,6 +12,7 @@ from collections.abc import Callable
 
 import structlog
 
+from creditbench.datasets.sampling import stratified_sample
 from creditbench.metrics.decision import evaluate_decision
 from creditbench.metrics.extraction import evaluate_extraction
 from creditbench.models import (
@@ -155,7 +156,7 @@ class RobustnessSuiteRunner:
 
     async def run(self, limit: int = 20) -> RobustnessSuiteResult:
         """Run all document noise and formatting perturbations."""
-        target_cases = self.cases[:limit]
+        target_cases = stratified_sample(self.cases, limit)
         logger.info("running_robustness_suite", cases=len(target_cases))
 
         # 1. OCR Noise

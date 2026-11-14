@@ -12,6 +12,7 @@ from typing import Any
 
 import structlog
 
+from creditbench.datasets.sampling import stratified_sample
 from creditbench.metrics.arithmetic import parse_reasoning_arithmetic
 from creditbench.metrics.attribution import attribute_error
 from creditbench.metrics.citation import evaluate_citations
@@ -148,7 +149,9 @@ class SuiteEvaluator:
         self, limit: int | None = None
     ) -> tuple[list[CaseEvalResult], dict[str, Any]]:
         """Run the evaluation suite over all target cases and compute aggregate metrics."""
-        target_cases = self.cases[:limit] if limit is not None else self.cases
+        target_cases = (
+            stratified_sample(self.cases, limit) if limit is not None else self.cases
+        )
         results: list[CaseEvalResult] = []
         self.errors = []
 

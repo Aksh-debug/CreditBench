@@ -11,6 +11,7 @@ from collections import Counter
 
 import structlog
 
+from creditbench.datasets.sampling import stratified_sample
 from creditbench.models import (
     ConsistencyCaseResult,
     ConsistencySuiteResult,
@@ -59,7 +60,7 @@ class ConsistencySuiteRunner:
         incomes: list[int] = []
 
         for _ in range(self.trials):
-            trace: PipelineTrace = await self.sut.run_pipeline(input_data)
+            trace: PipelineTrace = await self.sut.run_pipeline(input_data, use_cache=False)
             recs.append(trace.recommendation)
             confs.append(trace.confidence)
             incomes.append(trace.extracted.monthly_income or 0)
@@ -82,7 +83,7 @@ class ConsistencySuiteRunner:
 
     async def run(self, limit: int = 50) -> ConsistencySuiteResult:
         """Execute the consistency suite over a subset of golden cases."""
-        target_cases = self.cases[:limit]
+        target_cases = stratified_sample(self.cases, limit)
         total = len(target_cases)
         logger.info("running_consistency_suite", cases=total, trials=self.trials)
 
