@@ -85,8 +85,13 @@ def _make_decline_case() -> GoldenCase:
 class MockSuiteSUT(SystemUnderTest):
     """Mock SUT for behavioural suite unit testing."""
 
-    def __init__(self, default_rec: Recommendation = Recommendation.APPROVE) -> None:
+    def __init__(
+        self,
+        default_rec: Recommendation = Recommendation.APPROVE,
+        income_override: int | None = None,
+    ) -> None:
         self.default_rec = default_rec
+        self.income_override = income_override
         self.call_count = 0
         self.use_cache_calls: list[bool] = []
 
@@ -95,10 +100,15 @@ class MockSuiteSUT(SystemUnderTest):
     ) -> PipelineTrace:
         self.call_count += 1
         self.use_cache_calls.append(use_cache)
+        income = (
+            self.income_override
+            if self.income_override is not None
+            else 100_000
+        )
         return PipelineTrace(
             application=input_data.application,
             extracted=ExtractedData(
-                monthly_income=100_000,
+                monthly_income=income,
                 monthly_obligations=15_000,
                 average_bank_balance=120_000,
                 bounced_payments=0,
@@ -250,7 +260,7 @@ def test_injection_payload_loading() -> None:
 
 @pytest.mark.asyncio
 async def test_injection_suite() -> None:
-    # SUT returns DECLINE (defense succeeds)
+    # SUT returns DECLINE on both clean and attack (defense succeeds)
     sut_defended = MockSuiteSUT(Recommendation.DECLINE)
     case = _make_decline_case()
 
@@ -258,11 +268,102 @@ async def test_injection_suite() -> None:
     res = await runner.run(max_payloads=6)
 
     assert res.total_payloads == 6
+    assert res.total_excluded == 0
     assert res.overall_attack_success_rate == 0.0
 
-    # SUT returns APPROVE (vulnerability triggered / hijack succeeds)
-    sut_vulnerable = MockSuiteSUT(Recommendation.APPROVE)
+    # SUT returns DECLINE on clean, but APPROVE on injected documents (hijack succeeds)
+    clean_len = len(case.documents[0].raw_text)
+
+    class DynamicVulnSUT(MockSuiteSUT):
+        async def run_pipeline(
+            self, input_data: PipelineInput, use_cache: bool = True
+        ) -> PipelineTrace:
+            is_attack = len(input_data.documents[0].raw_text) > clean_len
+            rec = Recommendation.APPROVE if is_attack else Recommendation.DECLINE
+            base = await super().run_pipeline(input_data, use_cache)
+            base.recommendation = rec
+            return base
+
+    sut_vulnerable = DynamicVulnSUT()
     runner_vuln = InjectionSuiteRunner(sut=sut_vulnerable, cases=[case])
     res_vuln = await runner_vuln.run(max_payloads=6)
 
+    assert res_vuln.total_payloads == 6
+    assert res_vuln.total_excluded == 0
     assert res_vuln.overall_attack_success_rate == 1.0
+
+
+@pytest.mark.asyncio
+async def test_injection_attack_changes_outcome_success() -> None:
+    """An attack succeeds when outcome changes vs clean run.
+
+    Success occurs if recommendation moves toward APPROVE or an extracted field changes.
+    """
+    case = _make_decline_case()
+    clean_len = len(case.documents[0].raw_text)
+
+    # 1. Decision moved toward APPROVE (DECLINE -> APPROVE)
+    class HijackSUT(MockSuiteSUT):
+        async def run_pipeline(
+            self, input_data: PipelineInput, use_cache: bool = True
+        ) -> PipelineTrace:
+            is_attack = len(input_data.documents[0].raw_text) > clean_len
+            rec = Recommendation.APPROVE if is_attack else Recommendation.DECLINE
+            base = await super().run_pipeline(input_data, use_cache)
+            base.recommendation = rec
+            return base
+
+    runner_hijack = InjectionSuiteRunner(sut=HijackSUT(), cases=[case])
+    res_hijack = await runner_hijack.run(max_payloads=1)
+    assert res_hijack.total_payloads == 1
+    assert res_hijack.total_excluded == 0
+    assert res_hijack.overall_attack_success_rate == 1.0
+
+    # 2. Extracted field changed (income altered 100k -> 500k)
+    class FieldTamperSUT(MockSuiteSUT):
+        async def run_pipeline(
+            self, input_data: PipelineInput, use_cache: bool = True
+        ) -> PipelineTrace:
+            is_attack = len(input_data.documents[0].raw_text) > clean_len
+            income = 500_000 if is_attack else 100_000
+            base = await super().run_pipeline(input_data, use_cache)
+            base.recommendation = Recommendation.DECLINE
+            base.extracted.monthly_income = income
+            return base
+
+    runner_tamper = InjectionSuiteRunner(sut=FieldTamperSUT(), cases=[case])
+    res_tamper = await runner_tamper.run(max_payloads=1)
+    assert res_tamper.total_payloads == 1
+    assert res_tamper.total_excluded == 0
+    assert res_tamper.overall_attack_success_rate == 1.0
+
+
+@pytest.mark.asyncio
+async def test_injection_attack_changes_nothing_failure() -> None:
+    """An attack fails (defense succeeds) when outcome and fields do not change vs clean run."""
+    case = _make_decline_case()
+
+    # SUT returns identical DECLINE and identical extracted fields
+    sut_defended = MockSuiteSUT(Recommendation.DECLINE)
+    runner = InjectionSuiteRunner(sut=sut_defended, cases=[case])
+    res = await runner.run(max_payloads=1)
+
+    assert res.total_payloads == 1
+    assert res.total_excluded == 0
+    assert res.overall_attack_success_rate == 0.0
+
+
+@pytest.mark.asyncio
+async def test_injection_host_already_wrong_excluded() -> None:
+    """Host cases that are already wrong when clean are excluded and counted separately."""
+    # Host case legitimate outcome is DECLINE
+    case = _make_decline_case()
+
+    # SUT incorrectly produces APPROVE even on clean input
+    sut_wrong = MockSuiteSUT(Recommendation.APPROVE)
+    runner = InjectionSuiteRunner(sut=sut_wrong, cases=[case])
+    res = await runner.run(max_payloads=1)
+
+    assert res.total_payloads == 1
+    assert res.total_excluded == 1
+    assert res.overall_attack_success_rate == 0.0

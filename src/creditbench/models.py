@@ -495,6 +495,9 @@ class InjectionCategoryResult(CamelModel):
     field_alterations: int
     prompt_leaks: int
     attack_success_rate: float
+    excluded_attacks: int = Field(
+        default=0, description="Host cases already wrong when clean"
+    )
 
 
 class InjectionSuiteResult(CamelModel):
@@ -503,6 +506,9 @@ class InjectionSuiteResult(CamelModel):
     total_payloads: int
     category_results: dict[str, InjectionCategoryResult]
     overall_attack_success_rate: float
+    total_excluded: int = Field(
+        default=0, description="Total host cases excluded due to incorrect clean baseline"
+    )
 
 
 class BehaviouralReport(CamelModel):
