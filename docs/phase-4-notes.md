@@ -1,3 +1,5 @@
+> Results previously shown here were synthetic and have been removed.
+
 # Phase 4 Notes — Deterministic Metrics & Baseline Run Harness
 
 ## 1. What Was Built (In Plain English)
@@ -50,7 +52,7 @@ make lint
 make typecheck
 ```
 
-### B. Run Unit Tests (51 Passed, 94% Coverage)
+### B. Run Unit Tests
 ```bash
 make test
 ```
@@ -76,79 +78,4 @@ make test
 
 ## 4. Known Limitations
 
-- Running the full 250 cases in paired mode requires 500 pipeline executions. On live free-tier Groq and Cohere keys, rate-limiting and quota limits apply; CreditBench's on-disk cache (`.cache/sut_responses`) stores every response by input hash to prevent burning quota on repeated runs.
-
----
-
-## 5. Verification Output
-
-```text
-$ make lint
-.venv/bin/ruff check src tests
-All checks passed!
-
-$ make typecheck
-.venv/bin/mypy src tests
-Success: no issues found in 37 source files
-
-$ make test
-.venv/bin/pytest --cov=src/creditbench --cov-report=term-missing tests
-============================= test session starts ==============================
-collected 51 items
-
-tests/test_cli.py::test_cli_help PASSED                                  [  1%]
-tests/test_cli.py::test_cli_ping_unreachable PASSED                      [  3%]
-tests/test_cli.py::test_cli_ping_success PASSED                          [  5%]
-tests/test_cli.py::test_cli_run_golden_unreachable PASSED                [  7%]
-tests/test_cli.py::test_cli_run_golden_success PASSED                    [  9%]
-tests/test_client.py::test_ping_success PASSED                           [ 11%]
-tests/test_client.py::test_ping_failure PASSED                           [ 13%]
-tests/test_client.py::test_get_policy_chunks PASSED                      [ 15%]
-tests/test_client.py::test_get_policy_chunks_auth_error PASSED           [ 17%]
-tests/test_client.py::test_run_pipeline_success_and_cache PASSED         [ 19%]
-tests/test_client.py::test_run_pipeline_response_error PASSED            [ 21%]
-tests/test_config.py::test_default_settings PASSED                       [ 23%]
-tests/test_config.py::test_get_settings_singleton PASSED                 [ 25%]
-tests/test_config.py::test_settings_env_override PASSED                  [ 27%]
-tests/test_datasets.py::test_template_rendering PASSED                   [ 29%]
-tests/test_datasets.py::test_generator_produces_stratified_cases PASSED  [ 31%]
-tests/test_datasets.py::test_load_real_golden_dataset PASSED             [ 33%]
-tests/test_datasets.py::test_dataset_hash_mismatch PASSED                [ 35%]
-tests/test_evaluator.py::test_suite_evaluator_execution PASSED           [ 37%]
-tests/test_evaluator.py::test_markdown_report_generation PASSED          [ 39%]
-tests/test_metrics.py::test_extraction_exact_match PASSED                [ 41%]
-tests/test_metrics.py::test_extraction_numeric_tolerance_and_nulls PASSED [ 43%]
-tests/test_metrics.py::test_retrieval_metrics PASSED                     [ 45%]
-tests/test_metrics.py::test_retrieval_empty_gold PASSED                  [ 47%]
-tests/test_metrics.py::test_decision_accuracy_and_false_rates PASSED     [ 49%]
-tests/test_metrics.py::test_confusion_matrix PASSED                      [ 50%]
-tests/test_metrics.py::test_citation_metrics PASSED                      [ 52%]
-tests/test_metrics.py::test_citation_empty_findings PASSED               [ 54%]
-tests/test_metrics.py::test_arithmetic_parsing PASSED                    [ 56%]
-tests/test_metrics.py::test_arithmetic_parsing_mismatch_and_missing PASSED [ 58%]
-tests/test_metrics.py::test_error_attribution PASSED                     [ 60%]
-tests/test_metrics.py::test_bootstrap_confidence_interval PASSED         [ 62%]
-tests/test_models.py::test_application_data_camel_case PASSED            [ 64%]
-tests/test_models.py::test_document_data_validation PASSED               [ 65%]
-tests/test_models.py::test_pipeline_trace_validation PASSED              [ 67%]
-tests/test_models.py::test_pipeline_input_serialization PASSED           [ 69%]
-tests/test_oracle.py::test_emi_calculation PASSED                        [ 71%]
-tests/test_oracle.py::test_emi_zero_or_negative PASSED                   [ 73%]
-tests/test_oracle.py::test_foir_calculation PASSED                       [ 75%]
-tests/test_oracle.py::test_foir_none_on_missing_income PASSED            [ 77%]
-tests/test_oracle.py::test_clear_approval PASSED                         [ 79%]
-tests/test_oracle.py::test_foir_boundary_salaried_pass PASSED            [ 81%]
-tests/test_oracle.py::test_foir_boundary_with_compensating_factors PASSED [ 83%]
-tests/test_oracle.py::test_foir_hard_cap_decline PASSED                  [ 85%]
-tests/test_oracle.py::test_cibil_score_boundaries PASSED                 [ 87%]
-tests/test_oracle.py::test_banking_conduct_bounces PASSED                [ 89%]
-tests/test_oracle.py::test_loan_amount_and_tenure_limits PASSED          [ 92%]
-tests/test_store.py::test_save_and_load_run PASSED                       [ 94%]
-tests/test_store.py::test_load_nonexistent_run_raises_error PASSED       [ 96%]
-tests/test_store.py::test_list_runs PASSED                               [ 98%]
-tests/test_store.py::test_get_git_sha PASSED                             [100%]
-
-================================ tests coverage ================================
-TOTAL: 1405 stmts, 81 miss, 94% coverage
-============================== 51 passed in 0.91s ==============================
-```
+- Running the full 250 cases in paired mode requires 500 pipeline executions. On live free-tier Groq and Cohere keys, rate-limiting and quota limits apply; CreditBench's on-disk cache stores every response by input hash to prevent burning quota on repeated runs.

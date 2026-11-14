@@ -1,3 +1,5 @@
+> Results previously shown here were synthetic and have been removed.
+
 # Phase 8 Notes — Observability and Online Evaluation
 
 This document records the design, implementation, and verification of Phase 8: production observability with Langfuse, privacy-preserving PII redaction, human-in-the-loop agreement tracking, and automated continuous online evaluation with reference-free RAG triad scoring.
@@ -11,7 +13,7 @@ Phase 8 connects CreditSense and CreditBench to production-grade observability a
 | Feature | Primary Location | Purpose |
 | :--- | :--- | :--- |
 | **CreditSense Langfuse Tracer** | `creditsense/src/lib/tracing.ts` | Records one parent trace per loan assessment with granular child spans for `extraction`, `retrieval`, and `assessment`. |
-| **PII Redaction & Hashing** | `creditsense/src/lib/tracing.ts` | Masks applicant names (e.g. `P*** S*** [a7f23c9...]`) and hashes raw document text (SHA-256 + length) to protect borrower privacy while preserving underwriting auditability. |
+| **PII Redaction & Hashing** | `creditsense/src/lib/tracing.ts` | Masks applicant names and hashes raw document text (SHA-256 + length) to protect borrower privacy while preserving underwriting auditability. |
 | **Fail-Safe Zero-Throw Design** | `creditsense/src/lib/tracing.ts` | Silently catches and logs telemetry failures; tracing issues never throw or break a borrower's loan application. |
 | **Human Agreement Metric** | `creditsense/src/app/api/eval/decisions/` | Exposes `Decision.agreedWithAi` history and agreement rate over secure eval API, and logs `human_agreement` scores into Langfuse. |
 | **CreditBench `online-eval`** | `src/creditbench/online/` | Pulls recent production traces, evaluates reference-free RAG triad scores (Context Relevance, Groundedness, Answer Relevance), writes scores back to Langfuse, and alerts on quality drops. |
@@ -76,15 +78,14 @@ creditbench online-eval --sample-size 50 --threshold 0.75 --lookback-hours 24
 
 ## 4. Verification & Quality Gates
 
+Verification covers:
 1. **CreditSense Vitest Tests (`src/__tests__/tracing.test.ts`)**:
-   - 17 tests passed in 547ms:
-   - Validated deterministic SHA-256 PII hashing.
-   - Validated applicant name and document masking.
-   - Validated fail-safe zero-throw tracer execution when Langfuse is unconfigured.
-   - Validated human agreement score recording.
+   - Deterministic SHA-256 PII hashing.
+   - Applicant name and document masking.
+   - Fail-safe zero-throw tracer execution when Langfuse is unconfigured.
+   - Human agreement score recording.
 
 2. **CreditBench Quality Gates**:
-   - Ruff linting and formatting: Clean (`All checks passed!`).
-   - Mypy strict typing: Clean (`Success: no issues found in 60 source files`).
-   - Pytest suite: 82 passed in 1.19s (`86%` total test coverage).
-   - Validated reference-free triad scoring, Langfuse score submission, human agreement metric export, and CLI threshold breach alerting.
+   - Ruff linting and formatting.
+   - Mypy strict typing.
+   - Pytest suite: reference-free triad scoring, Langfuse score submission, human agreement metric export, and CLI threshold breach alerting.

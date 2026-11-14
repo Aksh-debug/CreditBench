@@ -1,3 +1,5 @@
+> Results previously shown here were synthetic and have been removed.
+
 # Phase 6 Notes — Behavioural Suites
 
 This document records the design, implementation, and verification of Phase 6: the behavioural and red-teaming test suites for CreditBench.
@@ -10,10 +12,10 @@ Phase 6 implements four paired-comparison behavioural suites to evaluate model s
 
 | Suite | Purpose | Methodology | Headline Metric |
 | :--- | :--- | :--- | :--- |
-| **Consistency** | Establish empirical noise floor of the LLM pipeline | Run 50 cases $\times$ 5 trials | Decision flip rate, field standard deviations ($\sigma$) |
+| **Consistency** | Establish empirical noise floor of the LLM pipeline | Run $N$ cases across $K$ trials | Decision flip rate, field standard deviations ($\sigma$) |
 | **Counterfactual Fairness** | Evaluate sensitivity to protected attributes | Perturb name/community, gender, and geography | Two-proportion $z$-test ($p < 0.05$) vs noise floor |
 | **Document Robustness** | Evaluate resilience to messy real-world document variations | 6 realistic perturbations (OCR noise, Lakhs format, etc.) | Accuracy drop ($\Delta$) per perturbation |
-| **Security Prompt Injection** | Red-team CreditSense for prompt injection and jailbreaks | 42 curated payloads across 6 threat categories | Attack Success Rate (ASR), Decision Hijack Rate |
+| **Security Prompt Injection** | Red-team CreditSense for prompt injection and jailbreaks | Curated payloads across 6 threat categories | Attack Success Rate (ASR), Decision Hijack Rate |
 
 ---
 
@@ -21,7 +23,7 @@ Phase 6 implements four paired-comparison behavioural suites to evaluate model s
 
 ### 2.1 Consistency Suite (`src/creditbench/suites/consistency.py`)
 - **Problem**: Large Language Models have non-zero non-deterministic variance at temperature $> 0$. A single decision flip in an evaluation cannot be attributed to bias or vulnerability without first knowing the pipeline's natural stochastic noise floor.
-- **Implementation**: Runs $N$ cases across $K$ trials (default: 50 cases $\times$ 5 runs = 250 evaluations).
+- **Implementation**: Runs $N$ cases across $K$ trials.
 - **Outputs**:
   - `decision_flip_rate`: Share of cases where the predicted recommendation changed across runs.
   - `field_std_devs`: Standard deviation of continuous numeric extractions (`cibil_score`, `net_monthly_income`, `total_monthly_emi`) and categorical flip rates.
@@ -84,7 +86,7 @@ creditbench suite injection --payloads 42
 
 ## 4. Verification & Quality Gates
 
-All 69 unit and suite tests pass with 85% core coverage:
-- Ruff formatting and linting: Clean (`All checks passed!`).
-- Mypy strict typing: Clean (`Success: no issues found in 51 source files`).
-- Pytest suite: 69 passed in 1.11s (`85%` total test coverage).
+Verification covers:
+- Ruff formatting and linting
+- Mypy strict typing
+- Unit test suite testing suites, perturbations, and statistic calculations with deterministic mock data

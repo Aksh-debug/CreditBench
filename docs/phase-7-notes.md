@@ -1,3 +1,5 @@
+> Results previously shown here were synthetic and have been removed.
+
 # Phase 7 Notes — Reporting, Gates, and CI
 
 This document records the design, implementation, and verification of Phase 7: reporting, differential run comparison, versioned quality gates, and automated CI pipelines for CreditBench.
@@ -13,7 +15,7 @@ Phase 7 delivers the production release governance and regression prevention har
 | **Interactive HTML & MD Reports** | `creditbench report <run>` | Generates a single, self-contained HTML report alongside Markdown, featuring a headline scorecard, per-layer tables, error attribution, and an interactive failure-case inspector with full traces. |
 | **Run Differential Comparison** | `creditbench compare <runA> <runB>` | Calculates headline metric deltas ($\Delta$) and isolates individual cases that shifted outcomes (especially regressions like `DECLINE -> APPROVE`). |
 | **Versioned Quality Gates** | `creditbench gate` / `configs/gates/v1.yaml` | Evaluates absolute metric thresholds and delta regression rules (zero-tolerance for false approval increases). Exits `0` on pass, `1` on failure. |
-| **CreditSense CI Evaluation** | `creditsense/.github/workflows/eval-gate.yml` | Spins up PostgreSQL with pgvector, builds CreditSense, runs smoke evaluations (~25 cases + 10 injection + 10 fairness), checks gates, and posts PR comments. |
+| **CreditSense CI Evaluation** | `creditsense/.github/workflows/eval-gate.yml` | Spins up PostgreSQL with pgvector, builds CreditSense, runs smoke evaluations, checks gates, and posts PR comments. |
 | **CreditBench Quality CI** | `creditbench/.github/workflows/ci.yml` | Validates linting (`ruff`), strict type-checking (`mypy`), and unit tests (`pytest`) on every commit and PR. |
 
 ---
@@ -63,9 +65,9 @@ Phase 7 delivers the production release governance and regression prevention har
 
 ### 2.4 Prompt Degradation Verification
 - Tested in `tests/test_gates.py::test_prompt_degradation_simulation_blocked`:
-  - Simulates a prompt modification in CreditSense (e.g., relaxing CIBIL score checks, causing false approvals to increase from 1% to 12%).
+  - Simulates a prompt modification in CreditSense (e.g., relaxing CIBIL score checks, causing false approvals to increase).
   - Evaluates candidate against baseline with `evaluate_gates`.
-  - Confirms gate detects both the absolute threshold breach (`12% > 5%`) and the delta rule violation (`+11% > 0%`), cleanly halting the release pipeline with exit code `1`.
+  - Confirms gate detects both the absolute threshold breach and the delta rule violation, cleanly halting the release pipeline with exit code `1`.
 
 ---
 
@@ -86,7 +88,7 @@ creditbench gate --run candidate-pr --baseline v1-baseline --config configs/gate
 
 ## 4. Verification & Quality Gates
 
-All 78 unit, suite, and gate tests pass with 85% core coverage:
-- Ruff formatting and linting: Clean (`All checks passed!`).
-- Mypy strict typing: Clean (`Success: no issues found in 56 source files`).
-- Pytest suite: 78 passed in 1.06s (`85%` total test coverage).
+Verification covers:
+- Ruff formatting and linting
+- Mypy strict typing
+- Unit test suite testing report rendering, diff computation, gate thresholds, and pipeline degradation simulation
