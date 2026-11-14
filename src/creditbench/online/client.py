@@ -35,9 +35,7 @@ class LangfuseClientProtocol(Protocol):
         """Fetch recently recorded traces from Langfuse."""
         ...
 
-    def submit_score(
-        self, trace_id: str, name: str, value: float, comment: str = ""
-    ) -> None:
+    def submit_score(self, trace_id: str, name: str, value: float, comment: str = "") -> None:
         """Post an evaluation score back to Langfuse."""
         ...
 
@@ -90,9 +88,7 @@ class LangfuseOnlineClient:
             logger.warning("langfuse_trace_fetch_failed", error=str(e))
             return []
 
-    def submit_score(
-        self, trace_id: str, name: str, value: float, comment: str = ""
-    ) -> None:
+    def submit_score(self, trace_id: str, name: str, value: float, comment: str = "") -> None:
         """Submit an online evaluation score to Langfuse."""
         try:
             self.langfuse.create_score(
@@ -117,8 +113,8 @@ class MockLangfuseOnlineClient:
         traces = []
         for i in range(5):
             t = ProductionTrace(
-                trace_id=f"trace-prod-00{i+1}",
-                application_id=f"app-prod-00{i+1}",
+                trace_id=f"trace-prod-00{i + 1}",
+                application_id=f"app-prod-00{i + 1}",
                 query="Home Renovation loan of ₹3,00,000 over 36 months",
                 retrieved_chunks=[
                     {
@@ -157,9 +153,7 @@ class MockLangfuseOnlineClient:
     ) -> list[ProductionTrace]:
         return self.traces[:limit]
 
-    def submit_score(
-        self, trace_id: str, name: str, value: float, comment: str = ""
-    ) -> None:
+    def submit_score(self, trace_id: str, name: str, value: float, comment: str = "") -> None:
         self.recorded_scores.append(
             {
                 "trace_id": trace_id,

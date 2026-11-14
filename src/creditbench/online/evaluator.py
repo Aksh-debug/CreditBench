@@ -178,15 +178,11 @@ class OnlineEvaluator:
         mean_cr = sum(s.context_relevance for s in scores) / n if n > 0 else 0.0
         mean_ground = sum(s.groundedness for s in scores) / n if n > 0 else 0.0
         mean_ar = sum(s.answer_relevance for s in scores) / n if n > 0 else 0.0
-        rolling_triad = (
-            sum(s.triad_average for s in scores) / n if n > 0 else 0.0
-        )
+        rolling_triad = sum(s.triad_average for s in scores) / n if n > 0 else 0.0
 
         # Pull human agreement rate
         human_metrics = await self.fetch_human_agreement_metrics()
-        human_agreement_rate = (
-            human_metrics.agreement_rate if human_metrics else None
-        )
+        human_agreement_rate = human_metrics.agreement_rate if human_metrics else None
 
         passed = rolling_triad >= threshold
         alert_msg = ""

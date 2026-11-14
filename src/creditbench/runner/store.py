@@ -71,9 +71,7 @@ class RunStore:
                     f.write(report_html)
 
             return_path = (
-                file_path
-                if (report_markdown is not None or report_html is not None)
-                else flat_path
+                file_path if (report_markdown is not None or report_html is not None) else flat_path
             )
             logger.info("run_saved", run_id=run_id, path=str(return_path))
             return return_path

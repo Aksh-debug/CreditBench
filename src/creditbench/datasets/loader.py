@@ -144,9 +144,7 @@ def export_review_sample(
             has_oblig = ge.monthly_obligations is not None
             oblig_str = f"₹{ge.monthly_obligations:,}" if has_oblig else "0"
             score_str = str(ge.credit_score) if ge.credit_score else "Missing"
-            bounces_str = (
-                str(ge.bounced_payments) if ge.bounced_payments is not None else "Missing"
-            )
+            bounces_str = str(ge.bounced_payments) if ge.bounced_payments is not None else "Missing"
             clauses_str = ", ".join(c.gold_clause_ids[:3])
 
             f.write(

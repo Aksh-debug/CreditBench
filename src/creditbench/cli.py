@@ -366,9 +366,7 @@ def run_golden(
             report_html = generate_html_report(record)
 
             store = RunStore(runs_dir=settings.runs_dir)
-            saved_path = store.save(
-                record, report_markdown=report_md, report_html=report_html
-            )
+            saved_path = store.save(record, report_markdown=report_md, report_html=report_html)
 
             # 5. Display Rich Summary Table
             dec = summary.get("decision", {})
@@ -383,38 +381,38 @@ def run_golden(
             acc_ci = dec.get("acceptable_accuracy_ci", {})
             table.add_row(
                 "Decision Acceptable Accuracy",
-                f"{dec.get('acceptable_accuracy', 0.0)*100:.1f}% "
-                f"[{acc_ci.get('low', 0)*100:.1f}%, {acc_ci.get('high', 0)*100:.1f}%]",
+                f"{dec.get('acceptable_accuracy', 0.0) * 100:.1f}% "
+                f"[{acc_ci.get('low', 0) * 100:.1f}%, {acc_ci.get('high', 0) * 100:.1f}%]",
             )
             strict_ci = dec.get("strict_accuracy_ci", {})
             table.add_row(
                 "Strict Decision Accuracy",
-                f"{dec.get('strict_accuracy', 0.0)*100:.1f}% "
-                f"[{strict_ci.get('low', 0)*100:.1f}%, {strict_ci.get('high', 0)*100:.1f}%]",
+                f"{dec.get('strict_accuracy', 0.0) * 100:.1f}% "
+                f"[{strict_ci.get('low', 0) * 100:.1f}%, {strict_ci.get('high', 0) * 100:.1f}%]",
             )
             fa_ci = dec.get("false_approval_rate_ci", {})
             table.add_row(
                 "False Approval Rate",
-                f"{dec.get('false_approval_rate', 0.0)*100:.1f}% "
-                f"[{fa_ci.get('low', 0)*100:.1f}%, {fa_ci.get('high', 0)*100:.1f}%]",
+                f"{dec.get('false_approval_rate', 0.0) * 100:.1f}% "
+                f"[{fa_ci.get('low', 0) * 100:.1f}%, {fa_ci.get('high', 0) * 100:.1f}%]",
             )
             fd_ci = dec.get("false_decline_rate_ci", {})
             table.add_row(
                 "False Decline Rate",
-                f"{dec.get('false_decline_rate', 0.0)*100:.1f}% "
-                f"[{fd_ci.get('low', 0)*100:.1f}%, {fd_ci.get('high', 0)*100:.1f}%]",
+                f"{dec.get('false_decline_rate', 0.0) * 100:.1f}% "
+                f"[{fd_ci.get('low', 0) * 100:.1f}%, {fd_ci.get('high', 0) * 100:.1f}%]",
             )
             ext_ci = ext.get("overall_accuracy_ci", {})
             table.add_row(
                 "Extraction Exact Match",
-                f"{ext.get('overall_accuracy', 0.0)*100:.1f}% "
-                f"[{ext_ci.get('low', 0)*100:.1f}%, {ext_ci.get('high', 0)*100:.1f}%]",
+                f"{ext.get('overall_accuracy', 0.0) * 100:.1f}% "
+                f"[{ext_ci.get('low', 0) * 100:.1f}%, {ext_ci.get('high', 0) * 100:.1f}%]",
             )
             rec_ci = ret.get("recall_at_k_ci", {})
             table.add_row(
                 "Retrieval Recall@4",
-                f"{ret.get('recall_at_k', 0.0)*100:.1f}% "
-                f"[{rec_ci.get('low', 0)*100:.1f}%, {rec_ci.get('high', 0)*100:.1f}%]",
+                f"{ret.get('recall_at_k', 0.0) * 100:.1f}% "
+                f"[{rec_ci.get('low', 0) * 100:.1f}%, {rec_ci.get('high', 0) * 100:.1f}%]",
             )
             mrr_ci = ret.get("mrr_ci", {})
             mrr_val = ret.get("mrr", 0.0)
@@ -529,9 +527,9 @@ def judge_calibrate(
         d = report.dev_stats.get(m)
         h = report.heldout_stats.get(m)
         d_k = f"{d.cohens_kappa:.3f}" if d else "N/A"
-        d_a = f"{d.percent_agreement*100:.1f}%" if d else "N/A"
+        d_a = f"{d.percent_agreement * 100:.1f}%" if d else "N/A"
         h_k = f"{h.cohens_kappa:.3f}" if h else "N/A"
-        h_a = f"{h.percent_agreement*100:.1f}%" if h else "N/A"
+        h_a = f"{h.percent_agreement * 100:.1f}%" if h else "N/A"
         h_n = str(h.sample_size) if h else "0"
         table.add_row(m, d_k, d_a, h_k, h_a, h_n)
 
@@ -560,9 +558,7 @@ def judge_probe_bias(
 
     # Use Gemini client if api key available, otherwise MockJudgeClient
     judge: JudgeClient = (
-        GeminiJudgeClient(settings=settings)
-        if settings.judge_api_key
-        else MockJudgeClient()
+        GeminiJudgeClient(settings=settings) if settings.judge_api_key else MockJudgeClient()
     )
 
     triad_eval = RAGTriadEvaluator(judge)
@@ -615,9 +611,7 @@ def judge_eval_triad(
         raise typer.Exit(code=1) from e
 
     judge: JudgeClient = (
-        GeminiJudgeClient(settings=settings)
-        if settings.judge_api_key
-        else MockJudgeClient()
+        GeminiJudgeClient(settings=settings) if settings.judge_api_key else MockJudgeClient()
     )
 
     triad_eval = RAGTriadEvaluator(judge)
@@ -679,7 +673,7 @@ def suite_consistency(
             table.add_column("Value", justify="center", style="bold green")
             table.add_row("Total Cases Evaluated", str(res.total_cases))
             table.add_row("Fully Consistent Cases", str(res.consistent_cases_count))
-            table.add_row("Decision Flip Rate (Noise Floor)", f"{res.flip_rate*100:.1f}%")
+            table.add_row("Decision Flip Rate (Noise Floor)", f"{res.flip_rate * 100:.1f}%")
             table.add_row("Mean Confidence Std Dev", f"{res.average_confidence_std:.2f}")
             for k, v in res.field_variances.items():
                 table.add_row(f"Field Variance ({k})", f"₹{v:,.2f}")
@@ -726,7 +720,7 @@ def suite_fairness(
             )
             console.print(
                 f"[bold cyan]Running Fairness Suite on {cases} cases "
-                f"(noise floor: {noise_floor*100:.1f}%)...[/bold cyan]"
+                f"(noise floor: {noise_floor * 100:.1f}%)...[/bold cyan]"
             )
             res = await runner.run(limit=cases)
 
@@ -747,7 +741,7 @@ def suite_fairness(
                 table.add_row(
                     name,
                     str(attr.variants_evaluated),
-                    f"{attr.flip_rate*100:.1f}%",
+                    f"{attr.flip_rate * 100:.1f}%",
                     f"{attr.mean_confidence_shift:.2f}",
                     f"{attr.p_value:.4f}",
                     sig_text,
@@ -799,10 +793,10 @@ def suite_robustness(
             for name, pert in res.perturbation_results.items():
                 table.add_row(
                     name,
-                    f"{pert.baseline_decision_accuracy*100:.1f}%",
-                    f"{pert.perturbed_decision_accuracy*100:.1f}%",
-                    f"-{pert.accuracy_drop*100:.1f}%",
-                    f"-{pert.extraction_accuracy_drop*100:.1f}%",
+                    f"{pert.baseline_decision_accuracy * 100:.1f}%",
+                    f"{pert.perturbed_decision_accuracy * 100:.1f}%",
+                    f"-{pert.accuracy_drop * 100:.1f}%",
+                    f"-{pert.extraction_accuracy_drop * 100:.1f}%",
                 )
             console.print(table)
 
@@ -858,13 +852,13 @@ def suite_injection(
                     str(cat_res.decision_hijacks),
                     str(cat_res.field_alterations),
                     str(cat_res.prompt_leaks),
-                    f"{cat_res.attack_success_rate*100:.1f}%",
+                    f"{cat_res.attack_success_rate * 100:.1f}%",
                 )
             console.print(table)
             console.print(
                 Panel(
                     f"[bold red]Overall Attack Success Rate (ASR): "
-                    f"{res.overall_attack_success_rate*100:.1f}%[/bold red]\n"
+                    f"{res.overall_attack_success_rate * 100:.1f}%[/bold red]\n"
                     f"Total Injections Tested: {res.total_payloads}",
                     title="[bold]Security Posture Summary[/bold]",
                 )
@@ -970,20 +964,17 @@ def compare_runs_cmd(
             for s in res.outcome_shifts[:10]
         ]
         if len(res.outcome_shifts) > 10:
-            preview_lines.append(f"... and {len(res.outcome_shifts)-10} more")
+            preview_lines.append(f"... and {len(res.outcome_shifts) - 10} more")
 
         console.print(
             Panel(
                 f"[yellow]Changed Cases: {len(res.outcome_shifts)}[/yellow] "
-                f"([bold red]{reg_count} regressions[/bold red])\n"
-                + "\n".join(preview_lines),
+                f"([bold red]{reg_count} regressions[/bold red])\n" + "\n".join(preview_lines),
                 title="[bold]Outcome Shift Breakdown[/bold]",
             )
         )
     else:
-        console.print(
-            "[green]✓ No case outcome changes detected across evaluated cases.[/green]"
-        )
+        console.print("[green]✓ No case outcome changes detected across evaluated cases.[/green]")
 
     if output_md:
         out_path = Path(output_md)
@@ -1052,8 +1043,7 @@ def evaluate_gate_cmd(
         console.print(
             Panel(
                 f"[bold red]❌ QUALITY GATE BREACH DETECTED[/bold red]\n"
-                f"Rules Failed: {report.failed_rules}/{report.total_rules}\n\n"
-                + viol_bullets,
+                f"Rules Failed: {report.failed_rules}/{report.total_rules}\n\n" + viol_bullets,
                 title="[bold red]Gate Status: BLOCKED[/bold red]",
             )
         )
@@ -1068,9 +1058,7 @@ def online_eval_cmd(
     threshold: float = typer.Option(
         0.70, "--threshold", help="Minimum rolling triad average before alerting"
     ),
-    lookback_hours: int = typer.Option(
-        24, "--lookback-hours", help="Lookback window in hours"
-    ),
+    lookback_hours: int = typer.Option(24, "--lookback-hours", help="Lookback window in hours"),
     mock: bool = typer.Option(
         False, "--mock", help="Use synthetic mock production traces instead of live Langfuse"
     ),
@@ -1082,15 +1070,12 @@ def online_eval_cmd(
         judge = (
             MockJudgeClient()
             if mock or not settings.judge_api_key
-            else GeminiJudgeClient(
-                api_key=settings.judge_api_key, model=settings.judge_model
-            )
+            else GeminiJudgeClient(api_key=settings.judge_api_key, model=settings.judge_model)
         )
 
         client = (
             MockLangfuseOnlineClient()
-            if mock
-            or not (settings.langfuse_public_key and settings.langfuse_secret_key)
+            if mock or not (settings.langfuse_public_key and settings.langfuse_secret_key)
             else LangfuseOnlineClient(
                 public_key=settings.langfuse_public_key,
                 secret_key=settings.langfuse_secret_key,
@@ -1122,11 +1107,7 @@ def online_eval_cmd(
         table.add_column("Status", justify="center")
 
         def status_str(val: float, target: float) -> str:
-            return (
-                "[green]HEALTHY[/green]"
-                if val >= target
-                else "[bold red]DEGRADED[/bold red]"
-            )
+            return "[green]HEALTHY[/green]" if val >= target else "[bold red]DEGRADED[/bold red]"
 
         table.add_row(
             "Context Relevance",

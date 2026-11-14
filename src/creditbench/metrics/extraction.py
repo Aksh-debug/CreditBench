@@ -9,9 +9,7 @@ from __future__ import annotations
 from creditbench.models import ExtractedData, ExtractionEvalResult
 
 
-def _match_numeric(
-    gold: int | None, actual: int | None, numeric_tolerance: float = 0.0
-) -> bool:
+def _match_numeric(gold: int | None, actual: int | None, numeric_tolerance: float = 0.0) -> bool:
     """Check equality of numeric fields with optional percentage tolerance."""
     if gold is None and actual is None:
         return True

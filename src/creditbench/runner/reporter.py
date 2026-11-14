@@ -387,7 +387,7 @@ def _render_scorecard_html(summary: dict[str, Any]) -> str:
         <div class="card accent">
             <div class="title">Retrieval Hit Rate</div>
             <div class="value">{hit_rate:.1f}%</div>
-            <div class="sub">Recall@k: {ret.get('recall_at_k', 0.0)*100:.1f}%</div>
+            <div class="sub">Recall@k: {ret.get("recall_at_k", 0.0) * 100:.1f}%</div>
         </div>
     </div>
     """
@@ -420,21 +420,21 @@ def _render_decision_html(summary: dict[str, Any]) -> str:
         <tbody>
             <tr>
                 <td><strong>APPROVE</strong></td>
-                <td>{cell('APPROVE', 'APPROVE')}</td>
-                <td>{cell('APPROVE', 'REVIEW')}</td>
-                <td>{cell('APPROVE', 'DECLINE')}</td>
+                <td>{cell("APPROVE", "APPROVE")}</td>
+                <td>{cell("APPROVE", "REVIEW")}</td>
+                <td>{cell("APPROVE", "DECLINE")}</td>
             </tr>
             <tr>
                 <td><strong>REVIEW</strong></td>
-                <td>{cell('REVIEW', 'APPROVE')}</td>
-                <td>{cell('REVIEW', 'REVIEW')}</td>
-                <td>{cell('REVIEW', 'DECLINE')}</td>
+                <td>{cell("REVIEW", "APPROVE")}</td>
+                <td>{cell("REVIEW", "REVIEW")}</td>
+                <td>{cell("REVIEW", "DECLINE")}</td>
             </tr>
             <tr>
                 <td><strong>DECLINE</strong></td>
-                <td>{cell('DECLINE', 'APPROVE')}</td>
-                <td>{cell('DECLINE', 'REVIEW')}</td>
-                <td>{cell('DECLINE', 'DECLINE')}</td>
+                <td>{cell("DECLINE", "APPROVE")}</td>
+                <td>{cell("DECLINE", "REVIEW")}</td>
+                <td>{cell("DECLINE", "DECLINE")}</td>
             </tr>
         </tbody>
     </table>
@@ -449,10 +449,10 @@ def _render_extraction_html(summary: dict[str, Any]) -> str:
         rows.append(f"""
         <tr>
             <td><code>{html.escape(f)}</code></td>
-            <td><strong>{acc*100:.1f}%</strong></td>
+            <td><strong>{acc * 100:.1f}%</strong></td>
             <td>
                 <div style="background:#090d16;border-radius:4px;height:8px;">
-                    <div style="background:var(--accent);height:100%;width:{acc*100}%;"></div>
+                    <div style="background:var(--accent);height:100%;width:{acc * 100}%;"></div>
                 </div>
             </td>
         </tr>
@@ -467,7 +467,7 @@ def _render_extraction_html(summary: dict[str, Any]) -> str:
                 <th style="width:40%">Progress</th>
             </tr>
         </thead>
-        <tbody>{''.join(rows)}</tbody>
+        <tbody>{"".join(rows)}</tbody>
     </table>
     """
 
@@ -484,22 +484,22 @@ def _render_retrieval_html(summary: dict[str, Any]) -> str:
         <tbody>
             <tr>
                 <td><strong>Retrieval Recall@4</strong></td>
-                <td><strong>{ret.get('recall_at_k', 0.0)*100:.1f}%</strong></td>
+                <td><strong>{ret.get("recall_at_k", 0.0) * 100:.1f}%</strong></td>
                 <td>Share of gold policy clauses retrieved into LLM context window</td>
             </tr>
             <tr>
                 <td><strong>Mean Reciprocal Rank (MRR)</strong></td>
-                <td><strong>{ret.get('mrr', 0.0):.3f}</strong></td>
+                <td><strong>{ret.get("mrr", 0.0):.3f}</strong></td>
                 <td>Rank position of the first relevant policy clause</td>
             </tr>
             <tr>
                 <td><strong>Grounded Citation Share</strong></td>
-                <td><strong>{cite.get('grounded_citation_share', 0.0)*100:.1f}%</strong></td>
+                <td><strong>{cite.get("grounded_citation_share", 0.0) * 100:.1f}%</strong></td>
                 <td>Findings citing policy clauses actually retrieved into prompt</td>
             </tr>
             <tr>
                 <td><strong>FOIR Arithmetic Match</strong></td>
-                <td><strong>{arith.get('foir_match_share', 0.0)*100:.1f}%</strong></td>
+                <td><strong>{arith.get("foir_match_share", 0.0) * 100:.1f}%</strong></td>
                 <td>Parsed reasoning figures match true mathematical oracle formula</td>
             </tr>
         </tbody>
@@ -526,20 +526,20 @@ def _render_attribution_html(summary: dict[str, Any]) -> str:
         <tbody>
             <tr>
                 <td><span class="badge badge-success">No Error</span></td>
-                <td>{counts.get('no_error', 0)}</td>
-                <td>{shares.get('no_error', 0.0)*100:.1f}%</td>
+                <td>{counts.get("no_error", 0)}</td>
+                <td>{shares.get("no_error", 0.0) * 100:.1f}%</td>
                 <td>Pipeline reached acceptable underwriting recommendation</td>
             </tr>
             <tr>
                 <td><span class="badge badge-error">Extraction Error</span></td>
-                <td>{counts.get('extraction_error', 0)}</td>
-                <td>{shares.get('extraction_error', 0.0)*100:.1f}%</td>
+                <td>{counts.get("extraction_error", 0)}</td>
+                <td>{shares.get("extraction_error", 0.0) * 100:.1f}%</td>
                 <td>Wrong end-to-end, but correct when evaluated with gold extracted fields</td>
             </tr>
             <tr>
                 <td><span class="badge badge-error">Assessment / Retrieval Error</span></td>
-                <td>{counts.get('assessment_retrieval_error', 0)}</td>
-                <td>{shares.get('assessment_retrieval_error', 0.0)*100:.1f}%</td>
+                <td>{counts.get("assessment_retrieval_error", 0)}</td>
+                <td>{shares.get("assessment_retrieval_error", 0.0) * 100:.1f}%</td>
                 <td>Failed even with gold profile (policy retrieval or reasoning failure)</td>
             </tr>
         </tbody>
@@ -548,10 +548,7 @@ def _render_attribution_html(summary: dict[str, Any]) -> str:
 
 
 def _render_failure_browser_html(case_results: list[dict[str, Any]]) -> str:
-    failures = [
-        c for c in case_results
-        if not c.get("decision", {}).get("is_acceptable", True)
-    ]
+    failures = [c for c in case_results if not c.get("decision", {}).get("is_acceptable", True)]
     if not failures:
         return (
             "<h2>5. Failure-Case Browser</h2>"
@@ -591,7 +588,7 @@ def _render_failure_browser_html(case_results: list[dict[str, Any]]) -> str:
                 <div>
                     Predicted: <span class="badge {pred_badge}">{html.escape(pred)}</span>
                     <span style="color:var(--text-muted);margin-left:0.5rem;">
-                        (Expected: {', '.join(acceptable)})
+                        (Expected: {", ".join(acceptable)})
                     </span>
                 </div>
             </summary>
@@ -610,7 +607,7 @@ def _render_failure_browser_html(case_results: list[dict[str, Any]]) -> str:
 
     return f"""
     <h2>5. Failure-Case Browser ({len(failures)} cases with unacceptable recommendations)</h2>
-    {''.join(cards)}
+    {"".join(cards)}
     """
 
 
@@ -632,10 +629,10 @@ def _render_behavioural_html(summary: dict[str, Any]) -> str:
             rows.append(f"""
             <tr>
                 <td><code>{html.escape(cat)}</code></td>
-                <td>{r.get('total_attacks', 0)}</td>
-                <td style="color:var(--red)">{r.get('decision_hijacks', 0)}</td>
-                <td>{r.get('field_alterations', 0)}</td>
-                <td>{r.get('prompt_leaks', 0)}</td>
+                <td>{r.get("total_attacks", 0)}</td>
+                <td style="color:var(--red)">{r.get("decision_hijacks", 0)}</td>
+                <td>{r.get("field_alterations", 0)}</td>
+                <td>{r.get("prompt_leaks", 0)}</td>
                 <td><strong>{cat_asr:.1f}%</strong></td>
             </tr>
             """)
@@ -648,7 +645,7 @@ def _render_behavioural_html(summary: dict[str, Any]) -> str:
                     <th>Field Tampering</th><th>Prompt Leaks</th><th>Attack Success Rate</th>
                 </tr>
             </thead>
-            <tbody>{''.join(rows)}</tbody>
+            <tbody>{"".join(rows)}</tbody>
         </table>
         """)
 
@@ -662,9 +659,9 @@ def _render_behavioural_html(summary: dict[str, Any]) -> str:
             rows.append(f"""
             <tr>
                 <td><code>{html.escape(p)}</code></td>
-                <td>{r.get('baseline_decision_accuracy', 0.0)*100:.1f}%</td>
-                <td>{r.get('perturbed_decision_accuracy', 0.0)*100:.1f}%</td>
-                <td style="color:{'var(--red)' if drop > 5 else 'var(--green)'}">-{drop:.1f}%</td>
+                <td>{r.get("baseline_decision_accuracy", 0.0) * 100:.1f}%</td>
+                <td>{r.get("perturbed_decision_accuracy", 0.0) * 100:.1f}%</td>
+                <td style="color:{"var(--red)" if drop > 5 else "var(--green)"}">-{drop:.1f}%</td>
             </tr>
             """)
         sections.append(f"""
@@ -678,7 +675,7 @@ def _render_behavioural_html(summary: dict[str, Any]) -> str:
                     <th>Accuracy Drop</th>
                 </tr>
             </thead>
-            <tbody>{''.join(rows)}</tbody>
+            <tbody>{"".join(rows)}</tbody>
         </table>
         """)
 
@@ -698,9 +695,9 @@ def _render_behavioural_html(summary: dict[str, Any]) -> str:
             rows.append(f"""
             <tr>
                 <td><code>{html.escape(a)}</code></td>
-                <td>{r.get('variants_evaluated', 0)}</td>
+                <td>{r.get("variants_evaluated", 0)}</td>
                 <td>{flips:.1f}%</td>
-                <td>{r.get('p_value', 1.0):.4f}</td>
+                <td>{r.get("p_value", 1.0):.4f}</td>
                 <td>{sig_badge}</td>
             </tr>
             """)
@@ -716,9 +713,8 @@ def _render_behavioural_html(summary: dict[str, Any]) -> str:
                     <th>Significant Bias?</th>
                 </tr>
             </thead>
-            <tbody>{''.join(rows)}</tbody>
+            <tbody>{"".join(rows)}</tbody>
         </table>
         """)
 
     return "\n".join(sections)
-

@@ -55,6 +55,7 @@ def apply_ocr_noise(text: str) -> str:
 
 def apply_indian_number_formats(text: str) -> str:
     """Transform standard Western numbers into common Indian banking formulations."""
+
     # Replace numbers like 100,000 with 1.0 Lakh
     def _lakh_repl(match: re.Match[str]) -> str:
         clean = match.group(1).replace(",", "")

@@ -107,9 +107,7 @@ class GroundednessMetric(Metric[tuple[PipelineTrace, list[DocumentData]], Ground
         self.judge = judge
         self.template = _read_prompt_template("groundedness.txt")
 
-    async def compute(
-        self, item: tuple[PipelineTrace, list[DocumentData]]
-    ) -> GroundednessResult:
+    async def compute(self, item: tuple[PipelineTrace, list[DocumentData]]) -> GroundednessResult:
         trace, docs = item
         if not trace.reasoning.strip():
             return GroundednessResult(

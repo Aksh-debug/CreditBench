@@ -67,9 +67,17 @@ def compare_runs(run_a: RunRecord, run_b: RunRecord) -> RunComparisonResult:
     fd_increase = metric_deltas["false_decline_rate"].delta
     acc_delta = metric_deltas["acceptable_accuracy"].delta
 
-    # Track individual case shifts
-    cases_a = {c.get("case_id"): c for c in run_a.case_results if c.get("case_id")}
-    cases_b = {c.get("case_id"): c for c in run_b.case_results if c.get("case_id")}
+    # Track individual case shifts (supporting snake_case and camelCase dict keys)
+    cases_a = {
+        (c.get("case_id") or c.get("caseId")): c
+        for c in run_a.case_results
+        if (c.get("case_id") or c.get("caseId"))
+    }
+    cases_b = {
+        (c.get("case_id") or c.get("caseId")): c
+        for c in run_b.case_results
+        if (c.get("case_id") or c.get("caseId"))
+    }
 
     outcome_shifts: list[CaseOutcomeShift] = []
 
@@ -81,15 +89,25 @@ def compare_runs(run_a: RunRecord, run_b: RunRecord) -> RunComparisonResult:
         dec_a = res_a.get("decision", {})
         dec_b = res_b.get("decision", {})
 
-        pred_a = str(dec_a.get("predicted_recommendation", "")).upper()
-        pred_b = str(dec_b.get("predicted_recommendation", "")).upper()
+        pred_a = str(dec_a.get("predicted_recommendation") or dec_a.get("predicted", "")).upper()
+        pred_b = str(dec_b.get("predicted_recommendation") or dec_b.get("predicted", "")).upper()
 
         if pred_a == pred_b:
             continue
 
-        acceptable = [str(x).upper() for x in dec_b.get("acceptable_recommendations", [])]
-        is_a_acc = dec_a.get("is_acceptable", pred_a in acceptable)
-        is_b_acc = dec_b.get("is_acceptable", pred_b in acceptable)
+        raw_acc = dec_b.get("acceptable_recommendations") or dec_b.get("acceptable", [])
+        acceptable = [str(x).upper() for x in raw_acc]
+
+        is_a_acc = (
+            dec_a.get("is_acceptable")
+            if "is_acceptable" in dec_a
+            else dec_a.get("isAcceptable", pred_a in acceptable)
+        )
+        is_b_acc = (
+            dec_b.get("is_acceptable")
+            if "is_acceptable" in dec_b
+            else dec_b.get("isAcceptable", pred_b in acceptable)
+        )
 
         shift_type = "SHIFT_OTHER"
         if not is_a_acc and is_b_acc:

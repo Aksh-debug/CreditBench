@@ -20,9 +20,7 @@ from creditbench.models import (
 
 logger = structlog.get_logger(__name__)
 
-DEFAULT_GATES_PATH = (
-    Path(__file__).resolve().parent.parent.parent / "configs" / "gates" / "v1.yaml"
-)
+DEFAULT_GATES_PATH = Path(__file__).resolve().parent.parent.parent / "configs" / "gates" / "v1.yaml"
 
 
 def load_gate_config(config_path: Path | str | None = None) -> dict[str, Any]:
@@ -62,9 +60,7 @@ def evaluate_gates(
     total_checks = 0
 
     # 1. Absolute Threshold Checks
-    def check_min(
-        rule_key: str, actual_val: float, threshold_key: str, label: str
-    ) -> None:
+    def check_min(rule_key: str, actual_val: float, threshold_key: str, label: str) -> None:
         nonlocal total_checks
         if threshold_key in thresholds:
             total_checks += 1
@@ -74,18 +70,16 @@ def evaluate_gates(
                     GateViolation(
                         rule=threshold_key,
                         metric=label,
-                        expected=f">= {expected_min:.4f} ({expected_min*100:.1f}%)",
-                        actual=f"{actual_val:.4f} ({actual_val*100:.1f}%)",
+                        expected=f">= {expected_min:.4f} ({expected_min * 100:.1f}%)",
+                        actual=f"{actual_val:.4f} ({actual_val * 100:.1f}%)",
                         message=(
                             f"{label} fell below threshold: "
-                            f"{actual_val*100:.1f}% < {expected_min*100:.1f}%"
+                            f"{actual_val * 100:.1f}% < {expected_min * 100:.1f}%"
                         ),
                     )
                 )
 
-    def check_max(
-        rule_key: str, actual_val: float, threshold_key: str, label: str
-    ) -> None:
+    def check_max(rule_key: str, actual_val: float, threshold_key: str, label: str) -> None:
         nonlocal total_checks
         if threshold_key in thresholds:
             total_checks += 1
@@ -95,11 +89,11 @@ def evaluate_gates(
                     GateViolation(
                         rule=threshold_key,
                         metric=label,
-                        expected=f"<= {expected_max:.4f} ({expected_max*100:.1f}% )",
-                        actual=f"{actual_val:.4f} ({actual_val*100:.1f}%)",
+                        expected=f"<= {expected_max:.4f} ({expected_max * 100:.1f}% )",
+                        actual=f"{actual_val:.4f} ({actual_val * 100:.1f}%)",
                         message=(
                             f"{label} exceeded maximum allowed limit: "
-                            f"{actual_val*100:.1f}% > {expected_max*100:.1f}%"
+                            f"{actual_val * 100:.1f}% > {expected_max * 100:.1f}%"
                         ),
                     )
                 )
@@ -193,19 +187,19 @@ def evaluate_gates(
             fa_delta = fa_curr - fa_base
             if fa_delta > max_allowed_fa_inc:
                 actual_fa_desc = (
-                    f"+{fa_delta*100:.1f}% "
-                    f"(Base: {fa_base*100:.1f}%, Curr: {fa_curr*100:.1f}%)"
+                    f"+{fa_delta * 100:.1f}% "
+                    f"(Base: {fa_base * 100:.1f}%, Curr: {fa_curr * 100:.1f}%)"
                 )
                 violations.append(
                     GateViolation(
                         rule="max_allowed_false_approval_increase",
                         metric="False Approval Rate Delta",
-                        expected=f"<= +{max_allowed_fa_inc*100:.1f}%",
+                        expected=f"<= +{max_allowed_fa_inc * 100:.1f}%",
                         actual=actual_fa_desc,
                         message=(
-                            f"False approvals increased by +{fa_delta*100:.1f}% "
-                            f"(baseline {fa_base*100:.1f}% -> current {fa_curr*100:.1f}%), "
-                            f"exceeding max allowed increase of {max_allowed_fa_inc*100:.1f}%."
+                            f"False approvals increased by +{fa_delta * 100:.1f}% "
+                            f"(baseline {fa_base * 100:.1f}% -> current {fa_curr * 100:.1f}%), "
+                            f"exceeding max allowed increase of {max_allowed_fa_inc * 100:.1f}%."
                         ),
                     )
                 )
@@ -219,19 +213,19 @@ def evaluate_gates(
             acc_drop = acc_base - acc_curr
             if acc_drop > max_allowed_drop:
                 actual_acc_desc = (
-                    f"-{acc_drop*100:.1f}% "
-                    f"(Base: {acc_base*100:.1f}%, Curr: {acc_curr*100:.1f}%)"
+                    f"-{acc_drop * 100:.1f}% "
+                    f"(Base: {acc_base * 100:.1f}%, Curr: {acc_curr * 100:.1f}%)"
                 )
                 violations.append(
                     GateViolation(
                         rule="max_allowed_accuracy_drop",
                         metric="Decision Accuracy Degradation",
-                        expected=f"<= -{max_allowed_drop*100:.1f}%",
+                        expected=f"<= -{max_allowed_drop * 100:.1f}%",
                         actual=actual_acc_desc,
                         message=(
-                            f"Decision accuracy dropped by -{acc_drop*100:.1f}% "
-                            f"(baseline {acc_base*100:.1f}% -> current {acc_curr*100:.1f}%), "
-                            f"exceeding allowed degradation limit of {max_allowed_drop*100:.1f}%."
+                            f"Decision accuracy dropped by -{acc_drop * 100:.1f}% "
+                            f"(baseline {acc_base * 100:.1f}% -> current {acc_curr * 100:.1f}%), "
+                            f"exceeding allowed degradation limit of {max_allowed_drop * 100:.1f}%."
                         ),
                     )
                 )
@@ -248,9 +242,9 @@ def evaluate_gates(
                     GateViolation(
                         rule="max_allowed_extraction_drop",
                         metric="Extraction Accuracy Degradation",
-                        expected=f"<= -{max_ext_drop*100:.1f}%",
-                        actual=f"-{ext_drop*100:.1f}%",
-                        message=f"Extraction accuracy dropped by -{ext_drop*100:.1f}%.",
+                        expected=f"<= -{max_ext_drop * 100:.1f}%",
+                        actual=f"-{ext_drop * 100:.1f}%",
+                        message=f"Extraction accuracy dropped by -{ext_drop * 100:.1f}%.",
                     )
                 )
 
@@ -266,9 +260,9 @@ def evaluate_gates(
                     GateViolation(
                         rule="max_allowed_retrieval_drop",
                         metric="Retrieval Hit Rate Degradation",
-                        expected=f"<= -{max_ret_drop*100:.1f}%",
-                        actual=f"-{ret_drop*100:.1f}%",
-                        message=f"Retrieval hit rate dropped by -{ret_drop*100:.1f}%.",
+                        expected=f"<= -{max_ret_drop * 100:.1f}%",
+                        actual=f"-{ret_drop * 100:.1f}%",
+                        message=f"Retrieval hit rate dropped by -{ret_drop * 100:.1f}%.",
                     )
                 )
 

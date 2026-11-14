@@ -85,8 +85,7 @@ def sample_for_human_annotation(
                     "metric": "context_relevance",
                     "applicant": t.application.applicant_name,
                     "loan_request": (
-                        f"₹{t.application.amount_requested:,} / "
-                        f"{t.application.tenure_months}m"
+                        f"₹{t.application.amount_requested:,} / {t.application.tenure_months}m"
                     ),
                     "subject_title": chunk.title,
                     "subject_content": chunk.content[:300],

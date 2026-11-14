@@ -591,7 +591,3 @@ class OnlineEvalReport(CamelModel):
     passed: bool
     trace_scores: list[OnlineTraceScore] = Field(default_factory=list)
     alert_message: str = ""
-
-
-
-

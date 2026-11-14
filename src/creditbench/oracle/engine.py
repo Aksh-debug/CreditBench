@@ -25,9 +25,7 @@ def evaluate_policy(
     discretionary_decline: bool = False
 
     # 1. Proposed EMI Computation
-    proposed_emi = calculate_monthly_emi(
-        application.amount_requested, application.tenure_months
-    )
+    proposed_emi = calculate_monthly_emi(application.amount_requested, application.tenure_months)
 
     # 2. Loan Amount and Tenure Limits
     if application.amount_requested > 2_000_000:
@@ -127,8 +125,7 @@ def evaluate_policy(
                 )
             else:
                 hard_declines.append(
-                    f"FOIR ({foir}%) exceeds {foir_ceiling}% "
-                    "without adequate compensating factors"
+                    f"FOIR ({foir}%) exceeds {foir_ceiling}% without adequate compensating factors"
                 )
 
     # 7. Aggregate Recommendations

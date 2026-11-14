@@ -82,6 +82,7 @@ def test_load_real_golden_dataset(tmp_path: Path) -> None:
     # Also test review sample exporter
     sample_file = tmp_path / "review_sample.md"
     from creditbench.datasets.loader import export_review_sample
+
     export_review_sample(cases, sample_file, sample_size=30, seed=42)
     assert sample_file.exists()
     content = sample_file.read_text(encoding="utf-8")

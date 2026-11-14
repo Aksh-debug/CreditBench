@@ -213,9 +213,7 @@ class SuiteEvaluator:
 
         field_matches = {
             "monthly_income": sum(1 for r in results if r.extraction.monthly_income_match) / n,
-            "monthly_obligations": sum(
-                1 for r in results if r.extraction.monthly_obligations_match
-            )
+            "monthly_obligations": sum(1 for r in results if r.extraction.monthly_obligations_match)
             / n,
             "average_bank_balance": sum(
                 1 for r in results if r.extraction.average_bank_balance_match
@@ -304,20 +302,14 @@ class SuiteEvaluator:
                     low=strict_low, high=strict_high
                 ).model_dump(),
                 "false_approval_rate": round(fa_rate, 4),
-                "false_approval_rate_ci": ConfidenceInterval(
-                    low=fa_low, high=fa_high
-                ).model_dump(),
+                "false_approval_rate_ci": ConfidenceInterval(low=fa_low, high=fa_high).model_dump(),
                 "false_decline_rate": round(fd_rate, 4),
-                "false_decline_rate_ci": ConfidenceInterval(
-                    low=fd_low, high=fd_high
-                ).model_dump(),
+                "false_decline_rate_ci": ConfidenceInterval(low=fd_low, high=fd_high).model_dump(),
                 "confusion_matrix": confusion_matrix,
             },
             "extraction": {
                 "overall_accuracy": round(sum(overall_ext_list) / n, 4),
-                "overall_accuracy_ci": ConfidenceInterval(
-                    low=ext_low, high=ext_high
-                ).model_dump(),
+                "overall_accuracy_ci": ConfidenceInterval(low=ext_low, high=ext_high).model_dump(),
                 "field_accuracies": {k: round(v, 4) for k, v in field_matches.items()},
             },
             "retrieval": {
@@ -338,9 +330,7 @@ class SuiteEvaluator:
             },
             "attribution": {
                 "counts": attribution_counts,
-                "shares": {
-                    k: round(v / n, 4) for k, v in attribution_counts.items()
-                },
+                "shares": {k: round(v / n, 4) for k, v in attribution_counts.items()},
             },
             "latencies": latencies_summary,
             "tokens": {

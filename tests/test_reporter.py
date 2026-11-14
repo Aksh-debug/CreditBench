@@ -97,4 +97,4 @@ def test_html_report_generation() -> None:
     assert "50.0%" in html_out
     assert "case-fail-001" in html_out
     assert "Applicant has decent profile despite low CIBIL." in html_out
-    assert "<details class=\"case-card\">" in html_out
+    assert '<details class="case-card">' in html_out

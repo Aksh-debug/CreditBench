@@ -145,9 +145,7 @@ class DatasetGenerator:
 
         return cases
 
-    def _generate_case_for_category(
-        self, case_id: str, category: CaseCategory
-    ) -> GoldenCase:
+    def _generate_case_for_category(self, case_id: str, category: CaseCategory) -> GoldenCase:
         match category:
             case CaseCategory.CLEAR_APPROVE:
                 return self._generate_clear_approve(case_id)
@@ -242,9 +240,7 @@ class DatasetGenerator:
         bank = self.rand.choice(BANKS)
         purpose = self.rand.choice(PURPOSES)
 
-        flavor = self.rand.choice(
-            ["poor_cibil", "excessive_bounces", "extreme_foir", "over_limit"]
-        )
+        flavor = self.rand.choice(["poor_cibil", "excessive_bounces", "extreme_foir", "over_limit"])
 
         income = self.rand.randint(40_000, 80_000)
         obligations = self.rand.randint(10_000, 20_000)
@@ -432,9 +428,7 @@ class DatasetGenerator:
         bank = self.rand.choice(BANKS)
         purpose = self.rand.choice(PURPOSES)
 
-        flavor = self.rand.choice(
-            ["foir_exact_50", "score_700", "score_680", "bounces_2"]
-        )
+        flavor = self.rand.choice(["foir_exact_50", "score_700", "score_680", "bounces_2"])
 
         income = 100_000
         amount = 500_000
@@ -533,9 +527,7 @@ class DatasetGenerator:
         bank = self.rand.choice(BANKS)
         purpose = self.rand.choice(PURPOSES)
 
-        flavor = self.rand.choice(
-            ["missing_bureau", "missing_income", "missing_bank_statement"]
-        )
+        flavor = self.rand.choice(["missing_bureau", "missing_income", "missing_bank_statement"])
 
         income: int | None = 80_000
         obligations = 10_000
@@ -588,9 +580,7 @@ class DatasetGenerator:
                 DocumentData(
                     type=DocumentType.BANK_STATEMENT,
                     file_name="statement.pdf",
-                    raw_text=render_bank_statement(
-                        bank, name, "1234567890", None, balance, [], 0
-                    ),
+                    raw_text=render_bank_statement(bank, name, "1234567890", None, balance, [], 0),
                 )
             )
             docs.append(
