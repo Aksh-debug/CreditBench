@@ -1,0 +1,50 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+
+# Virtual environments
+.venv/
+env/
+venv/
+ENV/
+
+# Testing & Coverage
+.pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml
+
+# Linters & Typecheckers
+.mypy_cache/
+.ruff_cache/
+
+# Local Environment & Secrets
+.env
+.env.local
+
+# Run output & Caches (raw runs gitignored per spec; reports are committed)
+/runs/
+.cache/
+
+# OS
+.DS_Store
+Thumbs.db

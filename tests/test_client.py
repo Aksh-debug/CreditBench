@@ -1,0 +1,181 @@
+"""Tests for CreditSenseHttpClient using respx mocks."""
+
+from pathlib import Path
+from typing import Any
+
+import pytest
+import respx
+from httpx import Response
+
+from creditbench.config import Settings
+from creditbench.exceptions import (
+    SUTAuthError,
+    SUTResponseError,
+)
+from creditbench.models import (
+    ApplicationData,
+    DocumentData,
+    DocumentType,
+    PipelineInput,
+)
+from creditbench.sut.client import CreditSenseHttpClient
+
+
+@pytest.fixture
+def test_settings(tmp_path: Path) -> Settings:
+    return Settings(
+        creditsense_url="http://mock-creditsense.test",
+        eval_api_key="test-key-123",
+        sut_timeout_seconds=5.0,
+        sut_max_retries=2,
+        sut_cache_enabled=True,
+        sut_cache_dir=tmp_path / "cache",
+    )
+
+
+@pytest.fixture
+def sample_input() -> PipelineInput:
+    return PipelineInput(
+        application=ApplicationData(
+            applicant_name="Test User",
+            amount_requested=200000,
+            tenure_months=12,
+            purpose="Medical",
+        ),
+        documents=[
+            DocumentData(
+                type=DocumentType.PAYSLIP,
+                file_name="payslip.txt",
+                raw_text="Salary: 60000",
+            )
+        ],
+    )
+
+
+@pytest.fixture
+def mock_trace_dict() -> dict[str, Any]:
+    return {
+        "application": {
+            "applicantName": "Test User",
+            "amountRequested": 200000,
+            "tenureMonths": 12,
+            "purpose": "Medical",
+        },
+        "extracted": {
+            "monthlyIncome": 60000,
+            "monthlyObligations": 5000,
+            "averageBankBalance": 80000,
+            "bouncedPayments": 0,
+            "employmentType": "SALARIED",
+            "creditScore": 760,
+            "notes": "Verified",
+        },
+        "retrievalQuery": "Medical loan query",
+        "retrievedChunks": [
+            {
+                "id": "c1",
+                "title": "FOIR ceiling",
+                "content": "FOIR content",
+                "distance": 0.1,
+            }
+        ],
+        "reasoning": "Good credit risk",
+        "recommendation": "APPROVE",
+        "confidence": 92,
+        "findings": [],
+        "citedPolicyIds": ["c1"],
+        "modelUsed": "llama-3.3-70b-versatile",
+        "latencies": {
+            "extractionMs": 200,
+            "retrievalMs": 100,
+            "assessmentMs": 500,
+            "totalMs": 800,
+        },
+        "tokenUsage": {
+            "promptTokens": 100,
+            "completionTokens": 50,
+            "totalTokens": 150,
+        },
+        "configFingerprint": "mock-fingerprint",
+    }
+
+
+@respx.mock
+async def test_ping_success(test_settings: Settings) -> None:
+    respx.get("http://mock-creditsense.test/api/eval/policy").mock(
+        return_value=Response(200, json={"chunks": []})
+    )
+    async with CreditSenseHttpClient(settings=test_settings) as client:
+        assert await client.ping() is True
+
+
+@respx.mock
+async def test_ping_failure(test_settings: Settings) -> None:
+    respx.get("http://mock-creditsense.test/api/eval/policy").mock(
+        return_value=Response(401, json={"error": "Unauthorized"})
+    )
+    async with CreditSenseHttpClient(settings=test_settings) as client:
+        assert await client.ping() is False
+
+
+@respx.mock
+async def test_get_policy_chunks(test_settings: Settings) -> None:
+    respx.get("http://mock-creditsense.test/api/eval/policy").mock(
+        return_value=Response(
+            200,
+            json={
+                "chunks": [
+                    {"id": "c1", "title": "FOIR ceiling"},
+                    {"id": "c2", "title": "CIBIL minimum"},
+                ]
+            },
+        )
+    )
+    async with CreditSenseHttpClient(settings=test_settings) as client:
+        chunks = await client.get_policy_chunks()
+        assert len(chunks) == 2
+        assert chunks[0].title == "FOIR ceiling"
+        assert chunks[1].id == "c2"
+
+
+@respx.mock
+async def test_get_policy_chunks_auth_error(test_settings: Settings) -> None:
+    respx.get("http://mock-creditsense.test/api/eval/policy").mock(
+        return_value=Response(401, text="Unauthorized")
+    )
+    async with CreditSenseHttpClient(settings=test_settings) as client:
+        with pytest.raises(SUTAuthError):
+            await client.get_policy_chunks()
+
+
+@respx.mock
+async def test_run_pipeline_success_and_cache(
+    test_settings: Settings, sample_input: PipelineInput, mock_trace_dict: dict[str, Any]
+) -> None:
+    route = respx.post("http://mock-creditsense.test/api/eval/run").mock(
+        return_value=Response(200, json=mock_trace_dict)
+    )
+
+    async with CreditSenseHttpClient(settings=test_settings) as client:
+        # First call: hits the network
+        trace1 = await client.run_pipeline(sample_input)
+        assert trace1.recommendation == "APPROVE"
+        assert route.call_count == 1
+
+        # Second identical call: hits the on-disk cache!
+        trace2 = await client.run_pipeline(sample_input)
+        assert trace2.recommendation == "APPROVE"
+        assert route.call_count == 1  # Network route was NOT called again
+
+
+@respx.mock
+async def test_run_pipeline_response_error(
+    test_settings: Settings, sample_input: PipelineInput
+) -> None:
+    respx.post("http://mock-creditsense.test/api/eval/run").mock(
+        return_value=Response(400, json={"error": "Invalid document"})
+    )
+    async with CreditSenseHttpClient(settings=test_settings) as client:
+        with pytest.raises(SUTResponseError) as exc_info:
+            await client.run_pipeline(sample_input)
+        assert exc_info.value.status_code == 400

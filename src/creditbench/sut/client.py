@@ -1,0 +1,172 @@
+"""HTTP client implementing the SystemUnderTest protocol for CreditSense."""
+
+import asyncio
+import hashlib
+import json
+from pathlib import Path
+from typing import Any
+
+import httpx
+import structlog
+from tenacity import (
+    AsyncRetrying,
+    retry_if_exception_type,
+    stop_after_attempt,
+    wait_exponential,
+)
+
+from creditbench.config import Settings, get_settings
+from creditbench.exceptions import (
+    SUTAuthError,
+    SUTConnectionError,
+    SUTError,
+    SUTResponseError,
+    SUTTimeoutError,
+)
+from creditbench.models import (
+    PipelineInput,
+    PipelineTrace,
+    PolicyChunkSummary,
+)
+from creditbench.sut.protocol import SystemUnderTest
+
+logger = structlog.get_logger(__name__)
+
+
+class CreditSenseHttpClient(SystemUnderTest):
+    """Resilient HTTP client for CreditSense with caching, retries, and concurrency limits."""
+
+    def __init__(
+        self,
+        settings: Settings | None = None,
+        client: httpx.AsyncClient | None = None,
+    ) -> None:
+        self.settings = settings or get_settings()
+        self._external_client = client is not None
+        self._client = client or httpx.AsyncClient(
+            base_url=self.settings.creditsense_url,
+            timeout=httpx.Timeout(self.settings.sut_timeout_seconds),
+            headers={"x-api-key": self.settings.eval_api_key},
+        )
+        self._semaphore = asyncio.Semaphore(self.settings.sut_max_concurrency)
+
+    async def close(self) -> None:
+        """Close the underlying HTTP client if created internally."""
+        if not self._external_client:
+            await self._client.aclose()
+
+    async def __aenter__(self) -> "CreditSenseHttpClient":
+        return self
+
+    async def __aexit__(self, *args: Any) -> None:
+        await self.close()
+
+    def _get_cache_path(self, endpoint: str, payload: dict[str, Any]) -> Path:
+        """Compute deterministic on-disk cache path for a request."""
+        serialized = json.dumps(payload, sort_keys=True, default=str)
+        key = hashlib.sha256(f"{endpoint}:{serialized}".encode()).hexdigest()
+        return self.settings.sut_cache_dir / f"{key}.json"
+
+    def _read_cache(self, cache_path: Path) -> dict[str, Any] | None:
+        """Read cached response if caching is enabled and file exists."""
+        if not self.settings.sut_cache_enabled or not cache_path.exists():
+            return None
+        try:
+            with open(cache_path, encoding="utf-8") as f:
+                data: dict[str, Any] = json.load(f)
+                return data
+        except Exception as e:
+            logger.warning("sut_cache_read_failed", path=str(cache_path), error=str(e))
+            return None
+
+    def _write_cache(self, cache_path: Path, data: dict[str, Any]) -> None:
+        """Write response payload to cache path."""
+        if not self.settings.sut_cache_enabled:
+            return
+        try:
+            cache_path.parent.mkdir(parents=True, exist_ok=True)
+            with open(cache_path, "w", encoding="utf-8") as f:
+                json.dump(data, f, indent=2)
+        except Exception as e:
+            logger.warning("sut_cache_write_failed", path=str(cache_path), error=str(e))
+
+    async def _post_with_retry(self, endpoint: str, payload: dict[str, Any]) -> dict[str, Any]:
+        """Execute POST request with concurrency throttling, caching, and retries."""
+        cache_path = self._get_cache_path(endpoint, payload)
+        cached = self._read_cache(cache_path)
+        if cached is not None:
+            logger.debug("sut_cache_hit", endpoint=endpoint, path=str(cache_path))
+            return cached
+
+        retrying = AsyncRetrying(
+            stop=stop_after_attempt(self.settings.sut_max_retries),
+            wait=wait_exponential(multiplier=1.0, min=1.0, max=10.0),
+            retry=retry_if_exception_type((SUTTimeoutError, SUTConnectionError)),
+            reraise=True,
+        )
+
+        async with self._semaphore:
+            async for attempt in retrying:
+                with attempt:
+                    try:
+                        logger.debug("sut_request_send", endpoint=endpoint)
+                        res = await self._client.post(endpoint, json=payload)
+                    except httpx.TimeoutException as e:
+                        logger.warning("sut_timeout", endpoint=endpoint, error=str(e))
+                        raise SUTTimeoutError(f"Request to {endpoint} timed out") from e
+                    except httpx.NetworkError as e:
+                        logger.warning("sut_connection_error", endpoint=endpoint, error=str(e))
+                        raise SUTConnectionError(f"Failed to connect to SUT at {endpoint}") from e
+
+                    if res.status_code == 401 or res.status_code == 403:
+                        raise SUTAuthError(f"Authentication failed for {endpoint}: {res.text}")
+
+                    if res.status_code >= 400:
+                        raise SUTResponseError(
+                            f"SUT error response for {endpoint}",
+                            status_code=res.status_code,
+                            response_body=res.text,
+                        )
+
+                    data: dict[str, Any] = res.json()
+                    self._write_cache(cache_path, data)
+                    return data
+
+        raise SUTError(f"Max retries exhausted for {endpoint}")
+
+    async def run_pipeline(self, input_data: PipelineInput) -> PipelineTrace:
+        """Run the underwriting pipeline statelessly on CreditSense."""
+        payload = input_data.model_dump(by_alias=True, exclude_none=True)
+        data = await self._post_with_retry("/api/eval/run", payload)
+        return PipelineTrace.model_validate(data)
+
+    async def get_policy_chunks(self) -> list[PolicyChunkSummary]:
+        """Fetch indexed policy chunks from /api/eval/policy."""
+        try:
+            res = await self._client.get("/api/eval/policy")
+        except httpx.TimeoutException as e:
+            raise SUTTimeoutError("Timed out loading policy chunks") from e
+        except httpx.NetworkError as e:
+            raise SUTConnectionError("Failed connecting to policy endpoint") from e
+
+        if res.status_code in (401, 403):
+            raise SUTAuthError(f"Authentication failed fetching policy: {res.text}")
+        if res.status_code != 200:
+            raise SUTResponseError(
+                "Policy fetch failed", status_code=res.status_code, response_body=res.text
+            )
+
+        data = res.json()
+        chunks_raw = data.get("chunks", [])
+        return [PolicyChunkSummary.model_validate(c) for c in chunks_raw]
+
+    async def ping(self) -> bool:
+        """Ping the SUT to verify readiness."""
+        try:
+            res = await self._client.get("/api/eval")
+            if res.status_code == 200:
+                return True
+            res = await self._client.get("/api/eval/policy")
+            return res.status_code == 200
+        except Exception:
+            return False
