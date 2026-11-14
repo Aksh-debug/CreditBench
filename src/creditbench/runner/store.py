@@ -36,8 +36,13 @@ class RunStore:
     def __init__(self, runs_dir: Path | None = None) -> None:
         self.runs_dir = runs_dir or get_settings().runs_dir
 
-    def save(self, record: RunRecord, report_markdown: str | None = None) -> Path:
-        """Save a RunRecord as JSON and optional Markdown report in the runs directory."""
+    def save(
+        self,
+        record: RunRecord,
+        report_markdown: str | None = None,
+        report_html: str | None = None,
+    ) -> Path:
+        """Save a RunRecord as JSON and optional reports in the runs directory."""
         try:
             self.runs_dir.mkdir(parents=True, exist_ok=True)
             # Create subfolder for run if saving with report, or flat file
@@ -60,7 +65,16 @@ class RunStore:
                 with open(report_path, "w", encoding="utf-8") as f:
                     f.write(report_markdown)
 
-            return_path = file_path if report_markdown is not None else flat_path
+            if report_html is not None:
+                html_path = target_dir / "report.html"
+                with open(html_path, "w", encoding="utf-8") as f:
+                    f.write(report_html)
+
+            return_path = (
+                file_path
+                if (report_markdown is not None or report_html is not None)
+                else flat_path
+            )
             logger.info("run_saved", run_id=run_id, path=str(return_path))
             return return_path
         except Exception as e:

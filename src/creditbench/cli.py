@@ -2,6 +2,7 @@
 
 import asyncio
 from datetime import UTC, datetime
+from pathlib import Path
 
 import typer
 from rich.console import Console
@@ -11,6 +12,7 @@ from rich.table import Table
 from creditbench import __version__
 from creditbench.config import get_settings
 from creditbench.datasets.loader import load_golden_dataset
+from creditbench.gates import evaluate_gates
 from creditbench.judge.calibration import (
     evaluate_split_calibration,
     export_annotation_sheet_csv,
@@ -30,8 +32,9 @@ from creditbench.models import (
     RunMetadata,
     RunRecord,
 )
+from creditbench.runner.comparator import compare_runs
 from creditbench.runner.evaluator import SuiteEvaluator
-from creditbench.runner.reporter import generate_markdown_report
+from creditbench.runner.reporter import generate_html_report, generate_markdown_report
 from creditbench.runner.store import RunStore, get_git_sha
 from creditbench.suites import (
     ConsistencySuiteRunner,
@@ -346,7 +349,7 @@ def run_golden(
                 - summary.get("attribution", {}).get("counts", {}).get("no_error", 0),
             )
 
-            # 4. Generate Markdown report
+            # 4. Generate Markdown and HTML reports
             report_md = generate_markdown_report(metadata, summary)
 
             record = RunRecord(
@@ -355,9 +358,12 @@ def run_golden(
                 summary=summary,
                 case_results=[r.model_dump(by_alias=True, mode="json") for r in results],
             )
+            report_html = generate_html_report(record)
 
             store = RunStore(runs_dir=settings.runs_dir)
-            saved_path = store.save(record, report_markdown=report_md)
+            saved_path = store.save(
+                record, report_markdown=report_md, report_html=report_html
+            )
 
             # 5. Display Rich Summary Table
             dec = summary.get("decision", {})
@@ -871,6 +877,182 @@ def suite_injection(
             console.print(f"[bold green]✓ Injection results saved to {saved}[/bold green]")
 
     asyncio.run(_run())
+
+
+@app.command("report")
+def generate_report_cmd(
+    run_id: str = typer.Argument(..., help="Run ID to generate reports for"),
+    output_html: str | None = typer.Option(None, "--output-html", help="Custom HTML output path"),
+    output_md: str | None = typer.Option(None, "--output-md", help="Custom Markdown output path"),
+    runs_dir: str | None = typer.Option(None, "--runs-dir", help="Runs storage directory"),
+) -> None:
+    """Generate Markdown and standalone interactive HTML evaluation reports."""
+    settings = get_settings()
+    target_runs_dir = Path(runs_dir) if runs_dir else settings.runs_dir
+    store = RunStore(runs_dir=target_runs_dir)
+    try:
+        record = store.load(run_id)
+    except Exception as e:
+        console.print(f"[bold red]Error loading run '{run_id}': {e}[/bold red]")
+        raise typer.Exit(code=1) from e
+
+    summary = record.summary or {}
+    report_md = generate_markdown_report(record.metadata, summary)
+    report_html = generate_html_report(record)
+
+    run_dir = target_runs_dir / run_id
+    run_dir.mkdir(parents=True, exist_ok=True)
+
+    md_path = Path(output_md) if output_md else run_dir / "report.md"
+    html_path = Path(output_html) if output_html else run_dir / "report.html"
+
+    with open(md_path, "w", encoding="utf-8") as f:
+        f.write(report_md)
+    with open(html_path, "w", encoding="utf-8") as f:
+        f.write(report_html)
+
+    console.print(f"[bold green]✓ Markdown report written to {md_path}[/bold green]")
+    console.print(f"[bold green]✓ Interactive HTML report written to {html_path}[/bold green]")
+
+
+@app.command("compare")
+def compare_runs_cmd(
+    run_a: str = typer.Argument(..., help="Baseline run ID"),
+    run_b: str = typer.Argument(..., help="Candidate run ID"),
+    output_md: str | None = typer.Option(
+        None, "--output-md", help="Write comparison Markdown to file"
+    ),
+    runs_dir: str | None = typer.Option(None, "--runs-dir", help="Runs storage directory"),
+) -> None:
+    """Compare baseline and candidate benchmark runs with metric deltas and case shifts."""
+    settings = get_settings()
+    target_runs_dir = Path(runs_dir) if runs_dir else settings.runs_dir
+    store = RunStore(runs_dir=target_runs_dir)
+    try:
+        rec_a = store.load(run_a)
+        rec_b = store.load(run_b)
+    except Exception as e:
+        console.print(f"[bold red]Error loading runs: {e}[/bold red]")
+        raise typer.Exit(code=1) from e
+
+    res = compare_runs(rec_a, rec_b)
+
+    table = Table(title=f"Benchmark Run Comparison: {run_b} vs {run_a}")
+    table.add_column("Headline Metric", style="cyan")
+    table.add_column(f"Baseline ({run_a})", justify="center")
+    table.add_column(f"Candidate ({run_b})", justify="center")
+    table.add_column("Delta (Δ)", justify="center", style="bold")
+
+    for name, d in res.metric_deltas.items():
+        delta_str = f"{d.delta * 100:+.1f}%"
+        color = "green"
+        if "false_approval" in name and d.delta > 0:
+            color = "bold red"
+        elif "accuracy" in name and d.delta < 0:
+            color = "red"
+        table.add_row(
+            name.replace("_", " ").title(),
+            f"{d.run_a_value * 100:.1f}%",
+            f"{d.run_b_value * 100:.1f}%",
+            f"[{color}]{delta_str}[/{color}]",
+        )
+    console.print(table)
+
+    if res.outcome_shifts:
+        reg_count = sum(1 for s in res.outcome_shifts if "REGRESSION" in s.shift_type)
+        preview_lines = [
+            f"• {s.case_id}: {s.previous_outcome} -> {s.new_outcome} ({s.shift_type})"
+            for s in res.outcome_shifts[:10]
+        ]
+        if len(res.outcome_shifts) > 10:
+            preview_lines.append(f"... and {len(res.outcome_shifts)-10} more")
+
+        console.print(
+            Panel(
+                f"[yellow]Changed Cases: {len(res.outcome_shifts)}[/yellow] "
+                f"([bold red]{reg_count} regressions[/bold red])\n"
+                + "\n".join(preview_lines),
+                title="[bold]Outcome Shift Breakdown[/bold]",
+            )
+        )
+    else:
+        console.print(
+            "[green]✓ No case outcome changes detected across evaluated cases.[/green]"
+        )
+
+    if output_md:
+        out_path = Path(output_md)
+        with open(out_path, "w", encoding="utf-8") as f:
+            f.write(res.summary_markdown)
+        console.print(f"[bold green]✓ Comparison markdown exported to {out_path}[/bold green]")
+
+
+@app.command("gate")
+def evaluate_gate_cmd(
+    run: str = typer.Option(..., "--run", help="Target run ID to evaluate"),
+    baseline: str | None = typer.Option(
+        None, "--baseline", help="Baseline run ID for delta checks"
+    ),
+    config: str | None = typer.Option(None, "--config", help="Path to gate YAML configuration"),
+    runs_dir: str | None = typer.Option(None, "--runs-dir", help="Runs storage directory"),
+) -> None:
+    """Evaluate benchmark run metrics against versioned quality gates."""
+    settings = get_settings()
+    target_runs_dir = Path(runs_dir) if runs_dir else settings.runs_dir
+    store = RunStore(runs_dir=target_runs_dir)
+    try:
+        target_rec = store.load(run)
+    except Exception as e:
+        console.print(f"[bold red]Error loading target run '{run}': {e}[/bold red]")
+        raise typer.Exit(code=1) from e
+
+    base_rec = None
+    if baseline:
+        try:
+            base_rec = store.load(baseline)
+        except Exception as e:
+            console.print(f"[bold red]Error loading baseline run '{baseline}': {e}[/bold red]")
+            raise typer.Exit(code=1) from e
+
+    config_path = Path(config) if config else None
+    report = evaluate_gates(target_rec, config_path=config_path, baseline_run=base_rec)
+
+    title = f"Quality Gate Evaluation — {run}"
+    if baseline:
+        title += f" (vs {baseline})"
+
+    table = Table(title=title)
+    table.add_column("Rule / Metric", style="cyan")
+    table.add_column("Expected", justify="center")
+    table.add_column("Actual Observed", justify="center")
+    table.add_column("Status", justify="center")
+
+    if report.passed:
+        console.print(table)
+        console.print(
+            Panel(
+                f"[bold green]✓ ALL QUALITY GATES PASSED[/bold green]\n"
+                f"Total Rules Verified: {report.total_rules}\n"
+                f"Gate Version: {report.gate_version}",
+                title="[bold green]Gate Status: PASS[/bold green]",
+            )
+        )
+    else:
+        for v in report.violations:
+            table.add_row(v.metric, v.expected, v.actual, "[bold red]FAIL[/bold red]")
+        console.print(table)
+        viol_bullets = "\n".join(
+            f"• [bold]{v.metric}[/bold]: {v.message}" for v in report.violations
+        )
+        console.print(
+            Panel(
+                f"[bold red]❌ QUALITY GATE BREACH DETECTED[/bold red]\n"
+                f"Rules Failed: {report.failed_rules}/{report.total_rules}\n\n"
+                + viol_bullets,
+                title="[bold red]Gate Status: BLOCKED[/bold red]",
+            )
+        )
+        raise typer.Exit(code=1)
 
 
 @app.command()

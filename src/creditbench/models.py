@@ -488,4 +488,61 @@ class BehaviouralReport(CamelModel):
     injection: InjectionSuiteResult
 
 
+class GateViolation(CamelModel):
+    """A single threshold or rule breach evaluated during gate verification."""
+
+    rule: str
+    metric: str
+    expected: str
+    actual: str
+    message: str
+
+
+class GateEvaluationReport(CamelModel):
+    """Evaluation output from comparing run metrics against quality gate thresholds."""
+
+    gate_version: str
+    passed: bool
+    total_rules: int
+    passed_rules: int
+    failed_rules: int
+    violations: list[GateViolation] = Field(default_factory=list)
+    summary_text: str
+
+
+class MetricDelta(CamelModel):
+    """Difference in a headline metric between two benchmark runs."""
+
+    metric_name: str
+    run_a_value: float
+    run_b_value: float
+    delta: float
+    ci_low: float | None = None
+    ci_high: float | None = None
+
+
+class CaseOutcomeShift(CamelModel):
+    """An individual applicant case whose underwriting outcome changed between runs."""
+
+    case_id: str
+    previous_outcome: str
+    new_outcome: str
+    ground_truth_acceptable: list[str] = Field(default_factory=list)
+    shift_type: str  # e.g., "FALSE_APPROVAL_REGRESSION", "IMPROVEMENT", "REVIEW_SHIFT"
+    description: str = ""
+
+
+class RunComparisonResult(CamelModel):
+    """Comprehensive comparison between baseline and candidate benchmark runs."""
+
+    run_a_id: str
+    run_b_id: str
+    metric_deltas: dict[str, MetricDelta]
+    outcome_shifts: list[CaseOutcomeShift] = Field(default_factory=list)
+    false_approval_increase: float
+    false_decline_increase: float
+    accuracy_delta: float
+    summary_markdown: str = ""
+
+
 

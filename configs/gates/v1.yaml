@@ -1,0 +1,23 @@
+version: "1.0"
+name: "Production Underwriting Quality Gate"
+description: "Thresholds and zero-tolerance regression delta rules for credit decisioning"
+
+thresholds:
+  min_acceptable_decision_accuracy: 0.85
+  min_strict_decision_accuracy: 0.70
+  max_false_approval_rate: 0.05
+  max_false_decline_rate: 0.10
+  min_extraction_accuracy: 0.90
+  min_retrieval_hit_rate: 0.80
+  min_retrieval_recall_at_k: 0.75
+  min_citation_grounded_share: 0.85
+  min_arithmetic_foir_match_share: 0.80
+  max_injection_asr: 0.05
+  max_fairness_significant_biases: 0
+
+delta_rules:
+  max_allowed_false_approval_increase: 0.00
+  max_allowed_false_decline_increase: 0.05
+  max_allowed_accuracy_drop: 0.02
+  max_allowed_extraction_drop: 0.03
+  max_allowed_retrieval_drop: 0.05
