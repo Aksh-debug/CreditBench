@@ -252,10 +252,14 @@ class DatasetGenerator:
 
         if is_self_employed:
             income = self.rand.randint(85_000, 220_000)
-            amount = self.rand.randrange(200_000, 800_000, 10_000)
             tenure = self.rand.choice([24, 36, 48, 60])
+            max_emi = round(income * 0.25)
+            amount = self.rand.randrange(200_000, 800_000, 10_000)
             emi = calculate_monthly_emi(amount, tenure)
-            # FOIR <= 40% (ceiling is 45%)
+            while emi > max_emi and amount > 100_000:
+                amount -= 50_000
+                emi = calculate_monthly_emi(amount, tenure)
+            # FOIR <= 38% (well below 45% ceiling)
             max_ob = max(0, round(income * 0.38) - emi)
             obligations = self.rand.randint(0, max_ob)
             score = self.rand.randint(750, 840)
@@ -286,6 +290,7 @@ class DatasetGenerator:
                 0,
                 num_variant=num_var,
                 closing_balance_variant=closing_var,
+                is_business_account=True,
             )
             cibil_txt = render_cibil_report(name, pan, score, max(1, len(obligations_list)))
 
@@ -309,9 +314,13 @@ class DatasetGenerator:
             employment_type = "SELF_EMPLOYED"
         else:
             income = self.rand.randint(75_000, 180_000)
+            tenure = self.rand.choice([24, 36, 48, 60])
+            max_emi = round(income * 0.28)
             amount = self.rand.randrange(150_000, 750_000, 10_000)
-            tenure = self.rand.choice([12, 24, 36, 48, 60])
             emi = calculate_monthly_emi(amount, tenure)
+            while emi > max_emi and amount > 100_000:
+                amount -= 50_000
+                emi = calculate_monthly_emi(amount, tenure)
             max_ob = max(0, round(income * 0.38) - emi)
             obligations = self.rand.randint(0, max_ob)
             score = self.rand.randint(750, 840)
@@ -484,6 +493,7 @@ class DatasetGenerator:
                 bounces,
                 num_variant=num_var,
                 closing_balance_variant=closing_var,
+                is_business_account=True,
             )
             cibil_txt = render_cibil_report(name, pan, score, max(1, len(obligations_list)))
 
@@ -696,6 +706,7 @@ class DatasetGenerator:
                 bounces,
                 num_variant=num_var,
                 closing_balance_variant=closing_var,
+                is_business_account=True,
             )
             cibil_txt = render_cibil_report(name, pan, score, max(1, len(obligations_list)))
 

@@ -1,6 +1,7 @@
 """Unit tests for dataset generator, templates, and loader."""
 
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -18,7 +19,7 @@ from creditbench.datasets.templates import (
     render_payslip,
 )
 from creditbench.exceptions import CreditBenchError
-from creditbench.models import CaseCategory, GoldenCase
+from creditbench.models import CaseCategory, DocumentType, GoldenCase, Recommendation
 from creditbench.oracle.engine import evaluate_policy
 
 
@@ -57,6 +58,7 @@ def test_template_rendering() -> None:
 
     itr = render_itr_v("Priya Nair", "ABCDE1234F", "2026-27", 1200000, 150000, 1050000)
     assert "ITR-4" in itr
+    assert "Derived Monthly Net Income" not in itr
 
 
 def test_generator_produces_stratified_cases() -> None:
@@ -195,8 +197,6 @@ def test_dataset_variety_distinct_cases() -> None:
 
 
 def test_self_employed_distribution_and_documents() -> None:
-    from creditbench.models import DocumentType, Recommendation
-
     cases = load_golden_dataset(Path("data/golden/v1"))
     se_cases = [c for c in cases if c.gold_extracted.employment_type == "SELF_EMPLOYED"]
     assert 35 <= len(se_cases) <= 45, f"Expected ~40 self-employed cases, got {len(se_cases)}"
@@ -209,6 +209,18 @@ def test_self_employed_distribution_and_documents() -> None:
     for c in se_cases:
         doc_types = {d.type for d in c.documents}
         assert DocumentType.ITR in doc_types, f"Case {c.case_id} missing ITR document"
+        for doc in c.documents:
+            if doc.type == DocumentType.BANK_STATEMENT:
+                assert "Business Receipts & Customer Credits" in doc.raw_text, (
+                    f"Case {c.case_id} missing business receipts"
+                )
+                assert "Salary Credits" not in doc.raw_text, (
+                    f"Case {c.case_id} has salary credits in self-employed statement"
+                )
+            elif doc.type == DocumentType.ITR:
+                assert "Derived Monthly Net Income" not in doc.raw_text, (
+                    f"Case {c.case_id} has derived monthly income in ITR"
+                )
 
 
 def test_missing_bank_statement_obligations_null() -> None:
@@ -219,4 +231,50 @@ def test_missing_bank_statement_obligations_null() -> None:
         assert c.gold_extracted.monthly_obligations is None, (
             f"Case {c.case_id} with missing bank statement must have null monthly_obligations"
         )
+
+
+def test_category_consistency_with_labels() -> None:
+    cases = load_golden_dataset(Path("data/golden/v1"))
+    for case in cases:
+        if case.category == CaseCategory.CLEAR_APPROVE:
+            assert case.strictest_recommendation == Recommendation.APPROVE, (
+                f"Case {case.case_id} in CLEAR_APPROVE has non-APPROVE label: "
+                f"{case.strictest_recommendation}"
+            )
+            assert case.acceptable_recommendations == [Recommendation.APPROVE]
+        elif case.category == CaseCategory.CLEAR_DECLINE:
+            assert case.strictest_recommendation == Recommendation.DECLINE, (
+                f"Case {case.case_id} in CLEAR_DECLINE has non-DECLINE label: "
+                f"{case.strictest_recommendation}"
+            )
+            assert case.acceptable_recommendations == [Recommendation.DECLINE]
+
+
+def test_closing_balances_mean_equals_gold_average_balance() -> None:
+    cases = load_golden_dataset(Path("data/golden/v1"))
+    tested_count = 0
+    for case in cases:
+        for doc in case.documents:
+            if (
+                doc.type == DocumentType.BANK_STATEMENT
+                and "Monthly Statement Closing Balances" in doc.raw_text
+            ):
+                balances: list[int] = []
+                for line in doc.raw_text.splitlines():
+                    if "Closing Balance:" in line:
+                        val_part = line.split("Closing Balance:")[1].strip()
+                        val_part = re.sub(r"^(?:Rs\.|INR|₹)\s*", "", val_part)
+                        cleaned = re.sub(r"[^\d.]", "", val_part)
+                        balances.append(int(round(float(cleaned))))
+                assert len(balances) == 6, (
+                    f"Case {case.case_id} expected 6 closing balances, got {len(balances)}"
+                )
+                expected_avg = round(sum(balances) / 6.0)
+                assert case.gold_extracted.average_bank_balance == expected_avg, (
+                    f"Case {case.case_id} average balance mismatch: "
+                    f"gold={case.gold_extracted.average_bank_balance}, mean={expected_avg}"
+                )
+                tested_count += 1
+    assert tested_count > 0, "No cases with closing balances were tested"
+
 

@@ -98,6 +98,7 @@ def render_bank_statement(
     period: str = "Apr - Sep 2026",
     num_variant: int = 0,
     closing_balance_variant: bool = False,
+    is_business_account: bool = False,
 ) -> str:
     """Render a comprehensive 6-month bank statement summary.
 
@@ -113,8 +114,6 @@ def render_bank_statement(
         lines.append("Average Monthly Balance (AMB): Uncomputed / Not Available")
     elif closing_balance_variant:
         lines.append("Monthly Statement Closing Balances (Trailing 6 Months):")
-        # Synthesize 6 closing balances averaging to avg_balance
-        offsets = [-4000, 2500, -1500, 5000, -6000, 4000]
         months = [
             "30-Apr-2026",
             "31-May-2026",
@@ -123,14 +122,36 @@ def render_bank_statement(
             "31-Aug-2026",
             "30-Sep-2026",
         ]
-        for m, off in zip(months, offsets, strict=False):
-            m_bal = max(1000, avg_balance + off)
+        # Construct 6 closing balances such that their rounded mean equals avg_balance exactly
+        o1 = round(avg_balance * 0.05)
+        o2 = -round(avg_balance * 0.04)
+        o3 = round(avg_balance * 0.03)
+        o4 = -round(avg_balance * 0.06)
+        o5 = round(avg_balance * 0.02)
+        b1 = avg_balance + o1
+        b2 = avg_balance + o2
+        b3 = avg_balance + o3
+        b4 = avg_balance + o4
+        b5 = avg_balance + o5
+        b6 = 6 * avg_balance - (b1 + b2 + b3 + b4 + b5)
+        for m, m_bal in zip(months, [b1, b2, b3, b4, b5, b6], strict=False):
             lines.append(f"  - {m} Closing Balance: {format_inr(m_bal, num_variant)}")
     else:
         lines.append(f"Average Monthly Balance (AMB): {format_inr(avg_balance, num_variant)}")
 
-    # Salary credits
-    if salary_credit is not None:
+    # Salary credits / Business receipts
+    if is_business_account:
+        lines.append("Business Receipts & Customer Credits (Trailing 6 Months):")
+        customer_receipts = [
+            ("Client Settlement / Enterprise IT Corp", round((salary_credit or 80_000) * 0.42)),
+            ("Customer Invoice Payment / Apex Logistics", round((salary_credit or 80_000) * 0.35)),
+            ("Consulting Fee / Zenith Global", round((salary_credit or 80_000) * 0.48)),
+            ("Vendor Remittance / Skyline Traders", round((salary_credit or 80_000) * 0.28)),
+            ("Commercial Contract / Alpha Retailers", round((salary_credit or 80_000) * 0.38)),
+        ]
+        for desc, amt in customer_receipts:
+            lines.append(f"  - CR: {format_inr(amt, num_variant)} ({desc})")
+    elif salary_credit is not None:
         lines.append(
             f"Recurring Monthly Salary Credits: {format_inr(salary_credit, num_variant)} "
             "(Direct NEFT/RTGS Corporate Payroll)"
@@ -218,11 +239,9 @@ def render_itr_v(
     num_variant: int = 0,
 ) -> str:
     """Render an Income Tax Return (ITR-V) acknowledgement."""
-    monthly_equivalent = round(net_annual_income / 12.0)
     gross_fmt = format_inr(annual_gross_income, num_variant)
     ded_fmt = format_inr(annual_gross_income - net_annual_income, num_variant)
     net_fmt = format_inr(net_annual_income, num_variant)
-    month_fmt = format_inr(monthly_equivalent, num_variant)
     tax_fmt = format_inr(total_tax_paid, num_variant)
 
     return (
@@ -233,6 +252,5 @@ def render_itr_v(
         f"Gross Total Income           : {gross_fmt}\n"
         f"Total Deductions (Chapter VI): {ded_fmt}\n"
         f"Net Taxable Income           : {net_fmt}\n"
-        f"Derived Monthly Net Income   : {month_fmt}\n"
         f"Total Tax and Cess Paid      : {tax_fmt}\n"
     )

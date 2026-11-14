@@ -181,7 +181,7 @@
     "category": "employment",
     "applicable_product": "UNSECURED_PERSONAL_LOAN",
     "is_distractor": false,
-    "content": "Self-employed applicants must supply at least 2 consecutive years of Income Tax Returns (ITR) with computation of income and GST registrations. Failure to provide ITR requires REVIEW."
+    "content": "Self-employed applicants must supply at least 2 consecutive years of Income Tax Returns (ITR) with computation of income and GST registrations. For self-employed applicants, net monthly income is the ITR net taxable income divided by 12. Failure to provide ITR requires REVIEW."
   },
   {
     "clause_id": "POL-EMP-006",
