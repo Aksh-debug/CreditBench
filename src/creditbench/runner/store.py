@@ -81,12 +81,23 @@ class RunStore:
 
     def load(self, run_id: str) -> RunRecord:
         """Load a persisted RunRecord from disk."""
-        flat_path = self.runs_dir / f"{run_id}.json"
-        dir_path = self.runs_dir / run_id / "run.json"
+        candidate_paths = [
+            Path(run_id),
+            Path(run_id) / "run.json",
+            self.runs_dir / run_id / "run.json",
+            self.runs_dir / f"{run_id}.json",
+            Path("baselines") / run_id / "run.json",
+            Path("baselines") / f"{run_id}.json",
+        ]
+        target_path = None
+        for p in candidate_paths:
+            if p.is_file():
+                target_path = p
+                break
 
-        target_path = dir_path if dir_path.exists() else flat_path
-        if not target_path.exists():
-            raise RunStoreError(f"Run file not found: {flat_path}")
+        if target_path is None:
+            raise RunStoreError(f"Run file not found for identifier or path: '{run_id}'")
+
         try:
             with open(target_path, encoding="utf-8") as f:
                 data = json.load(f)
