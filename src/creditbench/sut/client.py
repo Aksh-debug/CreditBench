@@ -49,6 +49,7 @@ class CreditSenseHttpClient(SystemUnderTest):
             headers={"x-api-key": self.settings.eval_api_key},
         )
         self._semaphore = asyncio.Semaphore(self.settings.sut_max_concurrency)
+        self._sut_git_sha: str = ""
 
     async def close(self) -> None:
         """Close the underlying HTTP client if created internally."""
@@ -163,8 +164,23 @@ class CreditSenseHttpClient(SystemUnderTest):
             )
 
         data = res.json()
+        self._sut_git_sha = str(data.get("gitSha") or data.get("git_sha") or "")
         chunks_raw = data.get("chunks", [])
         return [PolicyChunkSummary.model_validate(c) for c in chunks_raw]
+
+    async def get_sut_git_sha(self) -> str:
+        """Fetch git commit SHA reported by CreditSense /api/eval/policy."""
+        if self._sut_git_sha:
+            return self._sut_git_sha
+        try:
+            res = await self._client.get("/api/eval/policy")
+            if res.status_code == 200:
+                data = res.json()
+                self._sut_git_sha = str(data.get("gitSha") or data.get("git_sha") or "")
+                return self._sut_git_sha
+        except Exception as e:
+            logger.debug("get_sut_git_sha_failed", error=str(e))
+        return "unknown"
 
     async def ping(self) -> bool:
         """Ping the SUT to verify readiness."""

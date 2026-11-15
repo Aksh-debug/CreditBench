@@ -13,12 +13,13 @@ from creditbench.models import RunRecord
 logger = structlog.get_logger(__name__)
 
 
-def get_git_sha(repo_path: Path) -> str:
+def get_git_sha(repo_path: Path | None = None) -> str:
     """Read the current git commit SHA from a directory."""
+    path = (repo_path or Path.cwd()).resolve()
     try:
         res = subprocess.run(
             ["git", "rev-parse", "HEAD"],
-            cwd=repo_path,
+            cwd=path,
             capture_output=True,
             text=True,
             check=True,
@@ -26,7 +27,7 @@ def get_git_sha(repo_path: Path) -> str:
         )
         return res.stdout.strip()
     except Exception as e:
-        logger.debug("git_sha_lookup_failed", path=str(repo_path), error=str(e))
+        logger.debug("git_sha_lookup_failed", path=str(path), error=str(e))
         return "unknown"
 
 

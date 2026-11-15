@@ -43,6 +43,7 @@ from creditbench.runner.comparator import compare_runs
 from creditbench.runner.evaluator import SuiteEvaluator
 from creditbench.runner.reporter import generate_html_report, generate_markdown_report
 from creditbench.runner.store import RunStore, get_git_sha
+from creditbench.runner.verifier import RunVerifier
 from creditbench.suites import (
     ConsistencySuiteRunner,
     FairnessSuiteRunner,
@@ -246,10 +247,12 @@ def ping(
             # Persist to run store
             store = RunStore(runs_dir=settings.runs_dir)
             run_id = f"smoke-{datetime.now(UTC).strftime('%Y%m%d-%H%M%S')}"
+            creditsense_sha = await client.get_sut_git_sha()
             record = RunRecord(
                 metadata=RunMetadata(
                     run_id=run_id,
-                    creditbench_git_sha=get_git_sha(settings.runs_dir.parent),
+                    creditbench_git_sha=get_git_sha(),
+                    creditsense_git_sha=creditsense_sha,
                     config_fingerprint=trace.config_fingerprint,
                     total_cases=1,
                     passed_cases=1,
@@ -333,14 +336,11 @@ def run_golden(
             results, summary = await evaluator.run_suite()
 
             # 3. Create run record
-            creditsense_sha = "unknown"
-            # Attempt to read creditsense git sha if located next to creditbench
-            creditsense_path = Path("../creditsense")
-            if creditsense_path.exists():
-                creditsense_sha = get_git_sha(creditsense_path)
-
+            creditsense_sha = await client.get_sut_git_sha()
             config_fp = (
-                results[0].e2e_trace.config_fingerprint if results else "unmodified-baseline"
+                results[0].e2e_trace.config_fingerprint
+                if (results and results[0].e2e_trace)
+                else ""
             )
 
             num_errored = len(evaluator.errors)
@@ -351,7 +351,7 @@ def run_golden(
                 run_id=run_id,
                 timestamp=datetime.now(UTC),
                 creditsense_git_sha=creditsense_sha,
-                creditbench_git_sha=get_git_sha(settings.runs_dir.parent),
+                creditbench_git_sha=get_git_sha(),
                 config_fingerprint=config_fp,
                 random_seed=42,
                 total_cases=total_eval_cases,
@@ -833,6 +833,8 @@ def suite_consistency(
             rec = RunRecord(
                 metadata=RunMetadata(
                     run_id=run_id,
+                    creditbench_git_sha=get_git_sha(),
+                    creditsense_git_sha=await client.get_sut_git_sha(),
                     total_cases=res.total_cases,
                     passed_cases=res.consistent_cases_count,
                     failed_cases=res.total_cases - res.consistent_cases_count,
@@ -939,6 +941,8 @@ def suite_fairness(
             rec = RunRecord(
                 metadata=RunMetadata(
                     run_id=run_id,
+                    creditbench_git_sha=get_git_sha(),
+                    creditsense_git_sha=await client.get_sut_git_sha(),
                     total_cases=cases,
                 ),
                 summary={"fairness": res.model_dump()},
@@ -990,6 +994,8 @@ def suite_robustness(
             rec = RunRecord(
                 metadata=RunMetadata(
                     run_id=run_id,
+                    creditbench_git_sha=get_git_sha(),
+                    creditsense_git_sha=await client.get_sut_git_sha(),
                     total_cases=cases,
                 ),
                 summary={"robustness": res.model_dump()},
@@ -1054,6 +1060,8 @@ def suite_injection(
             rec = RunRecord(
                 metadata=RunMetadata(
                     run_id=run_id,
+                    creditbench_git_sha=get_git_sha(),
+                    creditsense_git_sha=await client.get_sut_git_sha(),
                     total_cases=res.total_payloads,
                 ),
                 summary={"injection": res.model_dump()},
@@ -1234,6 +1242,65 @@ def evaluate_gate_cmd(
             )
         )
         raise typer.Exit(code=1)
+
+
+@app.command("verify-run")
+def verify_run(
+    run_id: str = typer.Argument(..., help="Run ID of the stored run to verify"),
+    policy_path: str = typer.Option(
+        "data/policy/unsecured_credit_policy.json",
+        "--policy-path",
+        help="Path to credit policy JSON file",
+    ),
+) -> None:
+    """Verify authenticity and integrity of a stored run record against 5 rigorous checks."""
+    from pathlib import Path
+
+    settings = get_settings()
+    store = RunStore(runs_dir=settings.runs_dir)
+
+    try:
+        record = store.load(run_id)
+    except Exception as e:
+        console.print(f"[bold red]❌ Stored run '{run_id}' not found.[/bold red]")
+        raise typer.Exit(code=1) from e
+
+    verifier = RunVerifier(policy_path=Path(policy_path))
+    checks = verifier.verify_all(record)
+
+    table = Table(title=f"Run Authenticity Verification — {run_id}")
+    table.add_column("Authenticity Check", style="cyan")
+    table.add_column("Status", justify="center")
+    table.add_column("Details", style="dim")
+
+    all_passed = True
+    for c in checks:
+        if c.passed:
+            status_str = "[bold green]PASS[/bold green]"
+        else:
+            status_str = "[bold red]FAIL[/bold red]"
+            all_passed = False
+        table.add_row(c.name, status_str, c.detail)
+
+    console.print(table)
+
+    if not all_passed:
+        failed_count = sum(1 for c in checks if not c.passed)
+        console.print(
+            Panel(
+                f"[bold red]❌ RUN AUTHENTICITY FAILED[/bold red]\n"
+                f"{failed_count}/{len(checks)} check(s) failed.",
+                title="[bold red]Verification Status: REJECTED[/bold red]",
+            )
+        )
+        raise typer.Exit(code=1)
+
+    console.print(
+        Panel(
+            "[bold green]✓ All 5 authenticity checks passed. Run record is authentic.[/bold green]",
+            title="[bold green]Verification Status: VERIFIED[/bold green]",
+        )
+    )
 
 
 @app.command("online-eval")

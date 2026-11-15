@@ -23,6 +23,10 @@ class SystemUnderTest(Protocol):
         """Fetch the list of policy chunks indexed in the SUT vector store."""
         ...
 
+    async def get_sut_git_sha(self) -> str:
+        """Fetch the git commit SHA reported by the SUT."""
+        ...
+
     async def ping(self) -> bool:
         """Verify that the SUT is reachable and healthy."""
         ...

@@ -142,6 +142,22 @@ async def test_get_policy_chunks(test_settings: Settings) -> None:
 
 
 @respx.mock
+async def test_get_sut_git_sha(test_settings: Settings) -> None:
+    respx.get("http://mock-creditsense.test/api/eval/policy").mock(
+        return_value=Response(
+            200,
+            json={
+                "chunks": [],
+                "gitSha": "a85cdcddffb4422524d20538c5c4a9606940c75b",
+            },
+        )
+    )
+    async with CreditSenseHttpClient(settings=test_settings) as client:
+        sha = await client.get_sut_git_sha()
+        assert sha == "a85cdcddffb4422524d20538c5c4a9606940c75b"
+
+
+@respx.mock
 async def test_get_policy_chunks_auth_error(test_settings: Settings) -> None:
     respx.get("http://mock-creditsense.test/api/eval/policy").mock(
         return_value=Response(401, text="Unauthorized")
