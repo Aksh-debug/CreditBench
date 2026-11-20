@@ -24,7 +24,7 @@ $$\text{DRAFT} \longrightarrow \text{EXTRACTED} \longrightarrow \text{ASSESSED} 
 
 ### 2.2 Extraction (`extractProfile`)
 * **File**: `src/lib/extraction.ts`
-* **Model**: Groq `llama-3.3-70b-versatile` (called via `openai` SDK pointed at `https://api.groq.com/openai/v1`).
+* **Model**: Groq `openai/gpt-oss-120b` (called via `openai` SDK pointed at `https://api.groq.com/openai/v1`; migrated after Groq retired `llama-3.3-70b-versatile` on 16 Aug 2026).
 * **Tool Calling**: A single forced tool call (`tool_choice: { type: "function", function: { name: "record_profile" } }`).
 * **Prompting & Limits**:
   * System prompt instructs the model to omit absent values rather than guess.
@@ -340,7 +340,7 @@ All endpoints use standard JSON except the assessment endpoint which streams Ser
 | Briefing Claim | Verified in Code | Discrepancies / Observations |
 | :--- | :---: | :--- |
 | **Stack**: Next.js 14 App Router, TypeScript, Prisma, Postgres + pgvector, NextAuth (JWT). | Yes | Exactly matches `package.json`, `prisma/schema.prisma`, and `src/lib/auth.ts`. |
-| **LLM**: Groq llama-3.3-70b-versatile via OpenAI SDK (`src/lib/anthropic.ts`). | Yes | File retains name `anthropic.ts` but instantiates `OpenAI` client pointing to Groq. |
+| **LLM**: Groq openai/gpt-oss-120b via OpenAI SDK (`src/lib/anthropic.ts`). | Yes | File retains name `anthropic.ts` but instantiates `OpenAI` client pointing to Groq (migrated after Groq retired llama-3.3-70b-versatile on 16 Aug 2026). |
 | **Embeddings**: Cohere embed-v4.0 (1024 dims). README out of date. | Yes | `src/lib/embeddings.ts` calls Cohere v2 embed API with `embed-v4.0`. README still mentions Voyage AI. |
 | **Pipeline**: DRAFT → EXTRACTED → ASSESSED → APPROVED \| DECLINED. | Yes | Defined in `prisma/schema.prisma` enum `ApplicationStatus`. |
 | **Documents**: Plain text (`Document.rawText`), no PDF/OCR. | Yes | Confirmed in schema and `POST /api/applications/[id]`. |
