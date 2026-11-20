@@ -29,7 +29,8 @@ class SUTResponseError(SUTError):
     """Raised when the SUT returns an unexpected or error HTTP response."""
 
     def __init__(self, message: str, status_code: int, response_body: str = "") -> None:
-        super().__init__(f"{message} (status: {status_code})")
+        detail = f": {response_body}" if response_body else ""
+        super().__init__(f"{message} (status: {status_code}){detail}")
         self.status_code = status_code
         self.response_body = response_body
 
