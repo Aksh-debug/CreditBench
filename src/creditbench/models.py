@@ -245,6 +245,9 @@ class RunRecord(CamelModel):
     errors: list[dict[str, Any]] = Field(default_factory=list)
     summary: dict[str, Any] | None = None
     case_results: list[dict[str, Any]] = Field(default_factory=list)
+    unmapped_chunks: list[dict[str, Any]] = Field(
+        default_factory=list, description="Retrieved chunks that failed to map to policy clauses"
+    )
 
 
 class ConfidenceInterval(CamelModel):

@@ -293,3 +293,59 @@ def test_bootstrap_confidence_interval() -> None:
     assert 0.70 <= low <= 0.80
     assert 0.80 <= high <= 0.90
     assert low < high
+
+
+def test_retrieved_chunk_bracketed_prefix_mapping_from_debug_run() -> None:
+    """Test chunk shaped exactly like the one in runs/debug-2.json.
+
+    Verifies that bracketed prefix '[POL-FOIR-002]' maps to clause ID 'POL-FOIR-002'
+    and scores accurately in retrieval and citation metrics, while unmapped chunks count as wrong.
+    """
+    debug_2_chunk = RetrievedChunkData(
+        id="cmwhzf80o0002ogbnjyllubjh",
+        title="[POL-FOIR-002] FOIR / debt-to-income ceiling for self-employed applicants",
+        content=(
+            "Fixed Obligation to Income Ratio (FOIR) including the proposed EMI must not "
+            "exceed 45.0% of verified net monthly income for self-employed applicants. "
+            "FOIR is computed as: FOIR = (Existing Monthly Obligations + Proposed EMI) / Net. "
+            "Applications where self-employed FOIR exceeds 45.0% must be declined."
+        ),
+        distance=0.6140866990659609,
+    )
+    unmapped_chunk = RetrievedChunkData(
+        id="cmwhzffake000ogbn00000000",
+        title="Fabricated Unmapped Policy Chunk Title",
+        content="This policy chunk is completely fabricated and has no clause ID prefix.",
+        distance=0.88,
+    )
+
+    # Retrieval evaluation: debug_2_chunk matches POL-FOIR-002
+    gold_clause_ids = ["POL-FOIR-002"]
+    res_success = evaluate_retrieval(gold_clause_ids, [debug_2_chunk], k=1)
+    assert res_success.hit is True
+    assert res_success.recall_at_k == 1.0
+    assert res_success.precision_at_k == 1.0
+    assert res_success.mrr == 1.0
+
+    # Unmapped chunk counts as wrong
+    res_unmapped = evaluate_retrieval(gold_clause_ids, [unmapped_chunk], k=1)
+    assert res_unmapped.hit is False
+    assert res_unmapped.recall_at_k == 0.0
+    assert res_unmapped.precision_at_k == 0.0
+    assert res_unmapped.mrr == 0.0
+
+    # Citation evaluation: finding citing POL-FOIR-002 is grounded against debug_2_chunk
+    findings = [
+        FindingData(
+            label="Self-employed FOIR ceiling breached",
+            severity="high",
+            detail="FOIR exceeds 45% ceiling.",
+            policy_ref="POL-FOIR-002",
+        )
+    ]
+    citation_res = evaluate_citations(findings, [debug_2_chunk], gold_clause_ids)
+    assert citation_res.grounded_count == 1
+    assert citation_res.grounded_rate == 1.0
+    assert citation_res.gold_count == 1
+    assert citation_res.gold_rate == 1.0
+

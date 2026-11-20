@@ -263,6 +263,40 @@ def test_cli_verify_run_nonexistent_run(tmp_path: Path) -> None:
         assert "not found" in res.output
 
 
+def test_verify_run_accepts_bracketed_prefix_chunk_from_debug_run() -> None:
+    """Proves verify-run accepts chunks with database cuid IDs and bracketed clause prefix."""
+    trace = _make_sample_trace(
+        idx=0,
+        chunk_id="cmwhzf80o0002ogbnjyllubjh",
+        chunk_title="[POL-FOIR-002] FOIR / debt-to-income ceiling for self-employed applicants",
+    )
+    record = RunRecord(
+        metadata=RunMetadata(run_id="run-debug-2-shape", total_cases=1),
+        traces=[trace],
+    )
+    verifier = RunVerifier(policy_path=POLICY_PATH)
+    res = verifier.verify_policy_chunks(record)
+    assert res.passed is True
+    assert "map to known policy clauses" in res.detail
+
+
+def test_verify_run_rejects_unmapped_retrieved_chunk() -> None:
+    """Proves verify-run rejects traces with retrieved chunks that fail to map."""
+    trace = _make_sample_trace(
+        idx=0,
+        chunk_id="cmwhzf80o0002ogbnjyllubjh",
+        chunk_title="Fabricated Chunk Title With No Matching Policy Clause",
+    )
+    record = RunRecord(
+        metadata=RunMetadata(run_id="run-unmapped-chunk", total_cases=1),
+        traces=[trace],
+    )
+    verifier = RunVerifier(policy_path=POLICY_PATH)
+    res = verifier.verify_policy_chunks(record)
+    assert res.passed is False
+    assert "does not map to a known clause ID" in res.detail
+
+
 def patch_runs_dir(runs_dir: Path):  # type: ignore[no-untyped-def]
     from unittest.mock import patch
 

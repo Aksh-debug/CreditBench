@@ -7,11 +7,12 @@ and hit rate against gold applicable policy clause IDs.
 from __future__ import annotations
 
 from creditbench.models import RetrievalEvalResult, RetrievedChunkData
+from creditbench.policy import map_chunk_to_clause_id
 
 
 def _evaluate_subset(
     target_ids: list[str],
-    top_chunks: list[RetrievedChunkData] | list[str],
+    top_chunks: list[RetrievedChunkData | str],
     retrieved_count: int,
 ) -> tuple[float, float, bool]:
     target_set = {gid.strip().upper() for gid in target_ids if gid.strip()}
@@ -20,14 +21,9 @@ def _evaluate_subset(
 
     matched: set[str] = set()
     for chunk in top_chunks:
-        chunk_keys: set[str] = set()
-        if isinstance(chunk, str):
-            chunk_keys.add(chunk.strip().upper())
-        elif isinstance(chunk, RetrievedChunkData):
-            chunk_keys.add(chunk.id.strip().upper())
-            if chunk.title:
-                chunk_keys.add(chunk.title.strip().upper())
-        matched.update(chunk_keys & target_set)
+        cid = map_chunk_to_clause_id(chunk)
+        if cid and cid.upper() in target_set:
+            matched.add(cid.upper())
 
     hit_count = len(matched)
     recall = round(hit_count / len(target_set), 4)
@@ -56,7 +52,7 @@ def evaluate_retrieval(
     """
     gold_set = {gid.strip().upper() for gid in gold_clause_ids if gid.strip()}
 
-    top_chunks = retrieved_chunks[:k]
+    top_chunks: list[RetrievedChunkData | str] = list(retrieved_chunks[:k])
     gold_count = len(gold_set)
     retrieved_count = len(top_chunks)
 
@@ -89,22 +85,14 @@ def evaluate_retrieval(
             supporting_hit=sup_hit,
         )
 
-    # For each retrieved chunk in top-k, check if its ID or title matches any gold clause
+    # For each retrieved chunk in top-k, map to canonical clause ID
     matched_gold: set[str] = set()
     first_hit_rank: int | None = None
 
     for rank, chunk in enumerate(top_chunks, 1):
-        chunk_keys: set[str] = set()
-        if isinstance(chunk, str):
-            chunk_keys.add(chunk.strip().upper())
-        elif isinstance(chunk, RetrievedChunkData):
-            chunk_keys.add(chunk.id.strip().upper())
-            if chunk.title:
-                chunk_keys.add(chunk.title.strip().upper())
-
-        chunk_matches = chunk_keys & gold_set
-        if chunk_matches:
-            matched_gold.update(chunk_matches)
+        cid = map_chunk_to_clause_id(chunk)
+        if cid and cid.upper() in gold_set:
+            matched_gold.add(cid.upper())
             if first_hit_rank is None:
                 first_hit_rank = rank
 

@@ -191,6 +191,27 @@ def generate_markdown_report(metadata: RunMetadata, summary: dict[str, Any]) -> 
         ]
     )
 
+    unmapped = summary.get("unmapped_chunks", [])
+    if unmapped:
+        lines.extend(
+            [
+                "---\n",
+                "## 6. Unmapped Retrieved Chunks\n",
+                (
+                    f"The following {len(unmapped)} retrieved chunks could not be mapped to any "
+                    "known policy clause ID:\n"
+                ),
+                "| Case ID | Chunk ID | Chunk Title |",
+                "| :--- | :--- | :--- |",
+            ]
+        )
+        for u in unmapped:
+            cid = u.get("caseId", "N/A")
+            chk_id = u.get("id", "N/A")
+            chk_title = u.get("title", "N/A")
+            lines.append(f"| {cid} | {chk_id} | {chk_title} |")
+        lines.append("")
+
     return "\n".join(lines)
 
 

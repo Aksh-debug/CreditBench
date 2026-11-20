@@ -3,6 +3,7 @@
 import asyncio
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 import typer
 from rich.console import Console
@@ -39,6 +40,7 @@ from creditbench.online import (
     MockLangfuseOnlineClient,
     OnlineEvaluator,
 )
+from creditbench.policy import map_chunk_to_clause_id
 from creditbench.runner.comparator import compare_runs
 from creditbench.runner.evaluator import SuiteEvaluator
 from creditbench.runner.reporter import generate_html_report, generate_markdown_report
@@ -360,7 +362,19 @@ def run_golden(
                 errored_cases=num_errored,
             )
 
-            # 4. Generate Markdown and HTML reports
+            # 4. Collect unmapped retrieved chunks across traces
+            unmapped_chunks: list[dict[str, Any]] = []
+            for r in results:
+                for c in r.e2e_trace.retrieved_chunks:
+                    if map_chunk_to_clause_id(c) is None:
+                        unmapped_chunks.append({
+                            "caseId": r.case_id,
+                            "id": c.id,
+                            "title": c.title,
+                        })
+            summary["unmapped_chunks"] = unmapped_chunks
+
+            # 5. Generate Markdown and HTML reports
             report_md = generate_markdown_report(metadata, summary)
 
             record = RunRecord(
@@ -369,6 +383,7 @@ def run_golden(
                 errors=evaluator.errors,
                 summary=summary,
                 case_results=[r.model_dump(by_alias=True, mode="json") for r in results],
+                unmapped_chunks=unmapped_chunks,
             )
             report_html = generate_html_report(record)
 

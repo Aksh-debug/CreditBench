@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-import json
 import re
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 
 from creditbench.models import RunRecord
+from creditbench.policy import load_policy_reference_map, map_chunk_to_clause_id
 
 HEX_64_PATTERN = re.compile(r"^[0-9a-fA-F]{64}$")
 
@@ -124,35 +124,39 @@ class RunVerifier:
                 detail=f"Policy file not found at {self.policy_path}",
             )
 
-        try:
-            with open(self.policy_path, encoding="utf-8") as f:
-                policy_data = json.load(f)
-        except Exception as e:
+        clause_to_title, _ = load_policy_reference_map(self.policy_path)
+        if not clause_to_title:
             return CheckResult(
                 name="Policy Chunk Integrity",
                 passed=False,
-                detail=f"Failed to read policy file {self.policy_path}: {e}",
+                detail=f"No valid policy clauses loaded from '{self.policy_path}'",
             )
-
-        valid_chunks: dict[str, str] = {}
-        for item in policy_data:
-            cid = str(item.get("clause_id") or item.get("id") or "")
-            title = str(item.get("title") or "")
-            if cid:
-                valid_chunks[cid] = title
 
         mismatches: list[str] = []
         for t_idx, trace in enumerate(record.traces):
             for chunk in trace.retrieved_chunks:
-                cid = chunk.id
-                title = chunk.title
-                if cid not in valid_chunks:
-                    mismatches.append(f"Trace {t_idx}: unknown chunk ID '{cid}'")
-                elif valid_chunks[cid] != title:
+                # If chunk.id explicitly claims to be a clause ID (starts with POL-), verify
+                if chunk.id.upper().startswith("POL-") and chunk.id.upper() not in clause_to_title:
+                    mismatches.append(f"Trace {t_idx}: unknown chunk ID '{chunk.id}'")
+                    continue
+
+                mapped_cid = map_chunk_to_clause_id(chunk, policy_path=self.policy_path)
+                if not mapped_cid or mapped_cid not in clause_to_title:
                     mismatches.append(
-                        f"Trace {t_idx}: chunk '{cid}' title mismatch "
-                        f"(expected '{valid_chunks[cid]}', got '{title}')"
+                        f"Trace {t_idx}: chunk '{chunk.id}' ('{chunk.title}') "
+                        "does not map to a known clause ID"
                     )
+                else:
+                    # If chunk.id is an explicit clause ID, verify title isn't a complete mismatch
+                    if chunk.id.upper() in clause_to_title and chunk.title:
+                        expected_title = clause_to_title[chunk.id.upper()]
+                        clean_title = re.sub(r"^\[[^\]]+\]\s*", "", chunk.title).strip().lower()
+                        exp_lower = expected_title.strip().lower()
+                        if clean_title != exp_lower and chunk.title.strip().lower() != exp_lower:
+                            mismatches.append(
+                                f"Trace {t_idx}: chunk '{chunk.id}' title mismatch "
+                                f"(expected '{expected_title}', got '{chunk.title}')"
+                            )
 
         if mismatches:
             sample = mismatches[:2]
@@ -165,7 +169,7 @@ class RunVerifier:
         return CheckResult(
             name="Policy Chunk Integrity",
             passed=True,
-            detail="All retrieved chunk IDs and titles exist in and match the policy file",
+            detail="All retrieved chunk IDs and titles map to known policy clauses",
         )
 
     def verify_token_usage(self, record: RunRecord) -> CheckResult:
