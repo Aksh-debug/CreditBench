@@ -251,6 +251,15 @@ def test_arithmetic_parsing() -> None:
     assert res.stated_foir == 27.2
     assert res.foir_match is True
 
+    # Formula-based FOIR reasoning
+    formula_reasoning = (
+        "Now compute FOIR/DTI: Income 107,832. Existing obligations 3,794. "
+        "Proposed EMI 10,833. Total obligations = 14,627. FOIR = 14,627 / 107,832 ≈ 13.6%."
+    )
+    res2 = parse_reasoning_arithmetic(formula_reasoning, oracle_emi=10833, oracle_foir=13.56)
+    assert res2.stated_foir == 13.6
+    assert res2.foir_match is True
+
 
 def test_arithmetic_parsing_mismatch_and_missing() -> None:
     reasoning = "Credit score is good, application is approved."
@@ -263,20 +272,52 @@ def test_arithmetic_parsing_mismatch_and_missing() -> None:
 
 def test_error_attribution() -> None:
     assert (
-        attribute_error(e2e_is_correct=True, override_is_correct=True)
+        attribute_error(
+            e2e_is_correct=True,
+            override_is_correct=True,
+            extraction_matches_gold=True,
+        )
         == ErrorAttributionType.NO_ERROR
     )
     assert (
-        attribute_error(e2e_is_correct=False, override_is_correct=True)
+        attribute_error(
+            e2e_is_correct=False,
+            override_is_correct=True,
+            extraction_matches_gold=False,
+        )
         == ErrorAttributionType.EXTRACTION_ERROR
     )
     assert (
-        attribute_error(e2e_is_correct=False, override_is_correct=False)
+        attribute_error(
+            e2e_is_correct=False,
+            override_is_correct=True,
+            extraction_matches_gold=True,
+        )
+        == ErrorAttributionType.NONDETERMINISM
+    )
+    assert (
+        attribute_error(
+            e2e_is_correct=False,
+            override_is_correct=False,
+            extraction_matches_gold=False,
+        )
         == ErrorAttributionType.ASSESSMENT_RETRIEVAL_ERROR
     )
     assert (
-        attribute_error(e2e_is_correct=True, override_is_correct=False)
+        attribute_error(
+            e2e_is_correct=True,
+            override_is_correct=False,
+            extraction_matches_gold=False,
+        )
         == ErrorAttributionType.ANOMALOUS_REGRESSION
+    )
+    assert (
+        attribute_error(
+            e2e_is_correct=True,
+            override_is_correct=False,
+            extraction_matches_gold=True,
+        )
+        == ErrorAttributionType.NONDETERMINISM
     )
 
 

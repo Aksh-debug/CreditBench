@@ -111,7 +111,11 @@ class CreditSenseHttpClient(SystemUnderTest):
 
                 if res.status_code == 429:
                     if attempt >= max_attempts:
-                        logger.error("sut_rate_limit_exhausted", endpoint=endpoint, attempts=attempt)
+                        logger.error(
+                            "sut_rate_limit_exhausted",
+                            endpoint=endpoint,
+                            attempts=attempt,
+                        )
                         raise SUTResponseError(
                             f"SUT rate limit exceeded for {endpoint}",
                             status_code=429,

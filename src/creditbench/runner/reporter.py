@@ -141,6 +141,12 @@ def generate_markdown_report(metadata: RunMetadata, summary: dict[str, Any]) -> 
         f"{attr_shares.get('assessment_retrieval_error', 0.0) * 100:.1f}% | "
         f"Wrong in both runs (policy retrieval or reasoning failed) |"
     )
+    if attr_counts.get("nondeterminism", 0) > 0:
+        lines.append(
+            f"| **Nondeterminism** | {attr_counts.get('nondeterminism', 0)} | "
+            f"{attr_shares.get('nondeterminism', 0.0) * 100:.1f}% | "
+            f"Extraction matched gold, but e2e and override decisions differed |"
+        )
     if attr_counts.get("anomalous_regression", 0) > 0:
         lines.append(
             f"| **Anomalous Regression** | {attr_counts.get('anomalous_regression', 0)} | "
@@ -568,6 +574,12 @@ def _render_attribution_html(summary: dict[str, Any]) -> str:
                 <td>{counts.get("assessment_retrieval_error", 0)}</td>
                 <td>{shares.get("assessment_retrieval_error", 0.0) * 100:.1f}%</td>
                 <td>Failed even with gold profile (policy retrieval or reasoning failure)</td>
+            </tr>
+            <tr>
+                <td><span class="badge badge-warning">Nondeterminism</span></td>
+                <td>{counts.get("nondeterminism", 0)}</td>
+                <td>{shares.get("nondeterminism", 0.0) * 100:.1f}%</td>
+                <td>Extraction matched gold, but e2e and override decisions differed</td>
             </tr>
         </tbody>
     </table>

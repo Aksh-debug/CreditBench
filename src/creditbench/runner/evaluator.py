@@ -127,7 +127,11 @@ class SuiteEvaluator:
                 case.acceptable_recommendations,
             )
             attribution = attribute_error(
-                decision_res.is_acceptable, override_decision.is_acceptable
+                e2e_is_correct=decision_res.is_acceptable,
+                override_is_correct=override_decision.is_acceptable,
+                extraction_matches_gold=extraction_res.all_matched,
+                e2e_decision=str(e2e_trace.recommendation),
+                override_decision=str(override_trace.recommendation),
             )
         else:
             attribution = (
@@ -326,6 +330,7 @@ class SuiteEvaluator:
             ErrorAttributionType.EXTRACTION_ERROR.value: 0,
             ErrorAttributionType.ASSESSMENT_RETRIEVAL_ERROR.value: 0,
             ErrorAttributionType.ANOMALOUS_REGRESSION.value: 0,
+            ErrorAttributionType.NONDETERMINISM.value: 0,
         }
         for r in results:
             attribution_counts[r.attribution.value] += 1

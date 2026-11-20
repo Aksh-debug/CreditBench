@@ -265,6 +265,7 @@ class ErrorAttributionType(StrEnum):
     EXTRACTION_ERROR = "extraction_error"
     ASSESSMENT_RETRIEVAL_ERROR = "assessment_retrieval_error"
     ANOMALOUS_REGRESSION = "anomalous_regression"
+    NONDETERMINISM = "nondeterminism"
 
 
 class ExtractionEvalResult(CamelModel):

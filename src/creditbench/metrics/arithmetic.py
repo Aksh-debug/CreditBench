@@ -52,6 +52,8 @@ def parse_reasoning_arithmetic(
     stated_foir: float | None = None
     foir_patterns = [
         r"foir(?:\s+(?:is|of|calculated\s+at))?(?:\s*[:=–~])?\s*(\d+(?:\.\d+)?)\s*%",
+        r"foir\s*=\s*[^%\n]*?[=≈~]\s*(\d+(?:\.\d+)?)\s*%",
+        r"foir\s*[^%\n]*?[:=–~≈]\s*(\d+(?:\.\d+)?)\s*%",
         r"(\d+(?:\.\d+)?)\s*%\s*foir",
     ]
     for pattern in foir_patterns:
