@@ -7,8 +7,10 @@ import pytest
 from creditbench.config import Settings, get_settings
 
 
-def test_default_settings() -> None:
-    settings = Settings()
+def test_default_settings(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("EVAL_API_KEY", raising=False)
+    monkeypatch.delenv("CREDITSENSE_URL", raising=False)
+    settings = Settings(_env_file=None)
     assert settings.creditsense_url == "http://localhost:3000"
     assert settings.eval_api_key == "test-eval-key-12345"
     assert settings.sut_timeout_seconds == 60.0
