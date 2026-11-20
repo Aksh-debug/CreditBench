@@ -191,10 +191,42 @@ async def test_run_pipeline_success_and_cache(
 async def test_run_pipeline_response_error(
     test_settings: Settings, sample_input: PipelineInput
 ) -> None:
-    respx.post("http://mock-creditsense.test/api/eval/run").mock(
-        return_value=Response(400, json={"error": "Invalid document"})
+    route = respx.post("http://mock-creditsense.test/api/eval/run").mock(
+        return_value=Response(500, json={"error": "Internal Error"})
     )
     async with CreditSenseHttpClient(settings=test_settings) as client:
         with pytest.raises(SUTResponseError) as exc_info:
             await client.run_pipeline(sample_input)
-        assert exc_info.value.status_code == 400
+        assert exc_info.value.status_code == 500
+        # Should NOT retry on 500
+        assert route.call_count == 1
+
+
+@respx.mock
+async def test_run_pipeline_retry_on_429(
+    test_settings: Settings, sample_input: PipelineInput, mock_trace_dict: dict[str, Any]
+) -> None:
+    route = respx.post("http://mock-creditsense.test/api/eval/run").mock(
+        side_effect=[
+            Response(429, headers={"retry-after": "0.01"}, json={"error": "Rate limit"}),
+            Response(200, json=mock_trace_dict),
+        ]
+    )
+    async with CreditSenseHttpClient(settings=test_settings) as client:
+        trace = await client.run_pipeline(sample_input)
+        assert trace.recommendation == "APPROVE"
+        assert route.call_count == 2
+
+
+@respx.mock
+async def test_run_pipeline_429_exhausted(
+    test_settings: Settings, sample_input: PipelineInput
+) -> None:
+    route = respx.post("http://mock-creditsense.test/api/eval/run").mock(
+        return_value=Response(429, headers={"retry-after": "0.001"}, json={"error": "Rate limit"})
+    )
+    async with CreditSenseHttpClient(settings=test_settings) as client:
+        with pytest.raises(SUTResponseError) as exc_info:
+            await client.run_pipeline(sample_input)
+        assert exc_info.value.status_code == 429
+        assert route.call_count == 6

@@ -8,12 +8,6 @@ from typing import Any
 
 import httpx
 import structlog
-from tenacity import (
-    AsyncRetrying,
-    retry_if_exception_type,
-    stop_after_attempt,
-    wait_exponential,
-)
 
 from creditbench.config import Settings, get_settings
 from creditbench.exceptions import (
@@ -94,7 +88,7 @@ class CreditSenseHttpClient(SystemUnderTest):
     async def _post_with_retry(
         self, endpoint: str, payload: dict[str, Any], use_cache: bool = True
     ) -> dict[str, Any]:
-        """Execute POST request with concurrency throttling, caching, and retries."""
+        """Execute POST request with concurrency throttling, caching, and retries on 429 only."""
         cache_path = self._get_cache_path(endpoint, payload)
         if use_cache:
             cached = self._read_cache(cache_path)
@@ -102,40 +96,60 @@ class CreditSenseHttpClient(SystemUnderTest):
                 logger.debug("sut_cache_hit", endpoint=endpoint, path=str(cache_path))
                 return cached
 
-        retrying = AsyncRetrying(
-            stop=stop_after_attempt(self.settings.sut_max_retries),
-            wait=wait_exponential(multiplier=1.0, min=1.0, max=10.0),
-            retry=retry_if_exception_type((SUTTimeoutError, SUTConnectionError)),
-            reraise=True,
-        )
-
+        max_attempts = 6
         async with self._semaphore:
-            async for attempt in retrying:
-                with attempt:
-                    try:
-                        logger.debug("sut_request_send", endpoint=endpoint)
-                        res = await self._client.post(endpoint, json=payload)
-                    except httpx.TimeoutException as e:
-                        logger.warning("sut_timeout", endpoint=endpoint, error=str(e))
-                        raise SUTTimeoutError(f"Request to {endpoint} timed out") from e
-                    except httpx.NetworkError as e:
-                        logger.warning("sut_connection_error", endpoint=endpoint, error=str(e))
-                        raise SUTConnectionError(f"Failed to connect to SUT at {endpoint}") from e
+            for attempt in range(1, max_attempts + 1):
+                try:
+                    logger.debug("sut_request_send", endpoint=endpoint, attempt=attempt)
+                    res = await self._client.post(endpoint, json=payload)
+                except httpx.TimeoutException as e:
+                    logger.warning("sut_timeout", endpoint=endpoint, error=str(e))
+                    raise SUTTimeoutError(f"Request to {endpoint} timed out") from e
+                except httpx.NetworkError as e:
+                    logger.warning("sut_connection_error", endpoint=endpoint, error=str(e))
+                    raise SUTConnectionError(f"Failed to connect to SUT at {endpoint}") from e
 
-                    if res.status_code == 401 or res.status_code == 403:
-                        raise SUTAuthError(f"Authentication failed for {endpoint}: {res.text}")
-
-                    if res.status_code >= 400:
+                if res.status_code == 429:
+                    if attempt >= max_attempts:
+                        logger.error("sut_rate_limit_exhausted", endpoint=endpoint, attempts=attempt)
                         raise SUTResponseError(
-                            f"SUT error response for {endpoint}",
-                            status_code=res.status_code,
+                            f"SUT rate limit exceeded for {endpoint}",
+                            status_code=429,
                             response_body=res.text,
                         )
+                    retry_after_str = res.headers.get("retry-after")
+                    wait_seconds: float
+                    if retry_after_str:
+                        try:
+                            wait_seconds = float(retry_after_str)
+                        except ValueError:
+                            wait_seconds = min(1.0 * (2.0 ** (attempt - 1)), 60.0)
+                    else:
+                        wait_seconds = min(1.0 * (2.0 ** (attempt - 1)), 60.0)
 
-                    data: dict[str, Any] = res.json()
-                    if use_cache:
-                        self._write_cache(cache_path, data)
-                    return data
+                    logger.warning(
+                        "sut_rate_limited",
+                        endpoint=endpoint,
+                        attempt=attempt,
+                        wait_seconds=wait_seconds,
+                    )
+                    await asyncio.sleep(wait_seconds)
+                    continue
+
+                if res.status_code in (401, 403):
+                    raise SUTAuthError(f"Authentication failed for {endpoint}: {res.text}")
+
+                if res.status_code >= 400:
+                    raise SUTResponseError(
+                        f"SUT error response for {endpoint}",
+                        status_code=res.status_code,
+                        response_body=res.text,
+                    )
+
+                data: dict[str, Any] = res.json()
+                if use_cache:
+                    self._write_cache(cache_path, data)
+                return data
 
         raise SUTError(f"Max retries exhausted for {endpoint}")
 
