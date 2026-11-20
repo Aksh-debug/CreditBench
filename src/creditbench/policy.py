@@ -8,7 +8,11 @@ import re
 from pathlib import Path
 from typing import Any
 
+from creditbench.exceptions import CreditBenchError
 from creditbench.models import RetrievedChunkData
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
+DEFAULT_POLICY_PATH = PROJECT_ROOT / "data" / "policy" / "unsecured_credit_policy.json"
 
 BRACKETED_PREFIX_PATTERN = re.compile(r"^\[([A-Za-z0-9_\-]+)\]\s*(.*)$")
 
@@ -23,16 +27,25 @@ def load_policy_reference_map(
         tuple of:
           - clause_to_title: dict mapping canonical uppercase clause ID -> title
           - title_to_clause: dict mapping normalized title -> clause ID
+
+    Raises:
+        CreditBenchError: If the policy file is missing or unreadable.
     """
-    path = Path(policy_path or "data/policy/unsecured_credit_policy.json")
+    if policy_path is None:
+        path = DEFAULT_POLICY_PATH
+    else:
+        path = Path(policy_path)
+        if not path.is_absolute():
+            path = PROJECT_ROOT / path
+
     if not path.is_file():
-        return {}, {}
+        raise CreditBenchError(f"Policy reference file not found at '{path}'")
 
     try:
         with open(path, encoding="utf-8") as f:
             data = json.load(f)
-    except Exception:
-        return {}, {}
+    except Exception as e:
+        raise CreditBenchError(f"Failed to read policy reference file '{path}': {e}") from e
 
     clause_to_title: dict[str, str] = {}
     title_to_clause: dict[str, str] = {}

@@ -7,6 +7,7 @@ from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 
+from creditbench.exceptions import CreditBenchError
 from creditbench.models import RunRecord
 from creditbench.policy import load_policy_reference_map, map_chunk_to_clause_id
 
@@ -124,7 +125,15 @@ class RunVerifier:
                 detail=f"Policy file not found at {self.policy_path}",
             )
 
-        clause_to_title, _ = load_policy_reference_map(self.policy_path)
+        try:
+            clause_to_title, _ = load_policy_reference_map(self.policy_path)
+        except CreditBenchError as e:
+            return CheckResult(
+                name="Policy Chunk Integrity",
+                passed=False,
+                detail=str(e),
+            )
+
         if not clause_to_title:
             return CheckResult(
                 name="Policy Chunk Integrity",
