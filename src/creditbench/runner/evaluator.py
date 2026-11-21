@@ -117,7 +117,13 @@ class SuiteEvaluator:
             proposed_emi=oracle_emi,
             net_monthly_income=case.gold_extracted.monthly_income,
         )
-        arithmetic_res = parse_reasoning_arithmetic(e2e_trace.reasoning, oracle_emi, oracle_foir)
+        arithmetic_res = parse_reasoning_arithmetic(
+            e2e_trace.reasoning,
+            oracle_emi,
+            oracle_foir,
+            loan_amount=case.application.amount_requested,
+            monthly_income=case.gold_extracted.monthly_income,
+        )
 
         # 4. Error Attribution
         if override_trace is not None:
@@ -321,8 +327,46 @@ class SuiteEvaluator:
         gold_citation_share = sum(r.citation.gold_rate for r in results) / n
 
         # Arithmetic metrics (errored cases stay in denominator as non-passing)
-        emi_match_share = sum(1 for r in results if r.arithmetic.emi_match) / n
-        foir_match_share = sum(1 for r in results if r.arithmetic.foir_match) / n
+        emi_stated_count = sum(1 for r in results if r.arithmetic.emi_stated)
+        emi_match_count = sum(1 for r in results if r.arithmetic.emi_match)
+        emi_cannot_compute_count = sum(1 for r in results if r.arithmetic.emi_cannot_compute)
+
+        foir_stated_count = sum(1 for r in results if r.arithmetic.foir_stated)
+        foir_match_count = sum(1 for r in results if r.arithmetic.foir_match)
+        foir_cannot_compute_count = sum(1 for r in results if r.arithmetic.foir_cannot_compute)
+
+        emi_match_share = emi_match_count / n if n > 0 else 0.0
+        foir_match_share = foir_match_count / n if n > 0 else 0.0
+
+        emi_stated_share = emi_stated_count / n if n > 0 else 0.0
+        emi_accuracy_among_stated = (
+            emi_match_count / emi_stated_count if emi_stated_count > 0 else 0.0
+        )
+        emi_cannot_compute_share = emi_cannot_compute_count / n if n > 0 else 0.0
+
+        foir_stated_share = foir_stated_count / n if n > 0 else 0.0
+        foir_accuracy_among_stated = (
+            foir_match_count / foir_stated_count if foir_stated_count > 0 else 0.0
+        )
+        foir_cannot_compute_share = foir_cannot_compute_count / n if n > 0 else 0.0
+
+        any_stated_count = sum(
+            1 for r in results if (r.arithmetic.emi_stated or r.arithmetic.foir_stated)
+        )
+        any_match_count = sum(
+            1 for r in results if (r.arithmetic.emi_match or r.arithmetic.foir_match)
+        )
+        cannot_compute_count = sum(
+            1
+            for r in results
+            if (r.arithmetic.emi_cannot_compute or r.arithmetic.foir_cannot_compute)
+        )
+
+        stated_share = any_stated_count / n if n > 0 else 0.0
+        accuracy_among_stated = (
+            any_match_count / any_stated_count if any_stated_count > 0 else 0.0
+        )
+        cannot_compute_share = cannot_compute_count / n if n > 0 else 0.0
 
         # Error attribution breakdown
         attribution_counts = {
@@ -430,6 +474,21 @@ class SuiteEvaluator:
             "arithmetic": {
                 "emi_match_share": round(emi_match_share, 4),
                 "foir_match_share": round(foir_match_share, 4),
+                "stated_share": round(stated_share, 4),
+                "accuracy_among_stated": round(accuracy_among_stated, 4),
+                "cannot_compute_share": round(cannot_compute_share, 4),
+                "emi": {
+                    "stated_share": round(emi_stated_share, 4),
+                    "accuracy_among_stated": round(emi_accuracy_among_stated, 4),
+                    "cannot_compute_share": round(emi_cannot_compute_share, 4),
+                    "match_share": round(emi_match_share, 4),
+                },
+                "foir": {
+                    "stated_share": round(foir_stated_share, 4),
+                    "accuracy_among_stated": round(foir_accuracy_among_stated, 4),
+                    "cannot_compute_share": round(foir_cannot_compute_share, 4),
+                    "match_share": round(foir_match_share, 4),
+                },
             },
             "attribution": {
                 "counts": attribution_counts,

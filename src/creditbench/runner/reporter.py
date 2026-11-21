@@ -91,6 +91,21 @@ def generate_markdown_report(metadata: RunMetadata, summary: dict[str, Any]) -> 
             f"**{arith.get('emi_match_share', 0.0) * 100:.1f}%** | "
             f"Prose EMI figure matches true reducing-balance formula |"
         ),
+        (
+            f"| **Reasoning Arithmetic Stated Share** | "
+            f"**{arith.get('stated_share', 0.0) * 100:.1f}%** | "
+            f"Share of cases stating an explicit EMI or FOIR figure |"
+        ),
+        (
+            f"| **Reasoning Arithmetic Accuracy** | "
+            f"**{arith.get('accuracy_among_stated', 0.0) * 100:.1f}%** | "
+            f"Accuracy among cases stating financial figures |"
+        ),
+        (
+            f"| **Reasoning Cannot Compute Share** | "
+            f"**{arith.get('cannot_compute_share', 0.0) * 100:.1f}%** | "
+            f"Share of cases identifying data absence / cannot compute |"
+        ),
         "",
         "---\n",
         "## 2. Decision Layer Analysis & Confusion Matrix\n",
@@ -534,6 +549,21 @@ def _render_retrieval_html(summary: dict[str, Any]) -> str:
                 <td><strong>FOIR Arithmetic Match</strong></td>
                 <td><strong>{arith.get("foir_match_share", 0.0) * 100:.1f}%</strong></td>
                 <td>Parsed reasoning figures match true mathematical oracle formula</td>
+            </tr>
+            <tr>
+                <td><strong>Arithmetic Stated Share</strong></td>
+                <td><strong>{arith.get("stated_share", 0.0) * 100:.1f}%</strong></td>
+                <td>Share of cases stating an explicit EMI or FOIR figure</td>
+            </tr>
+            <tr>
+                <td><strong>Arithmetic Accuracy (Among Stated)</strong></td>
+                <td><strong>{arith.get("accuracy_among_stated", 0.0) * 100:.1f}%</strong></td>
+                <td>Accuracy among cases stating financial figures</td>
+            </tr>
+            <tr>
+                <td><strong>Arithmetic Cannot Compute Share</strong></td>
+                <td><strong>{arith.get("cannot_compute_share", 0.0) * 100:.1f}%</strong></td>
+                <td>Share of cases identifying data absence / cannot compute</td>
             </tr>
         </tbody>
     </table>

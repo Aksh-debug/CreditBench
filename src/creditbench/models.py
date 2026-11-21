@@ -325,14 +325,19 @@ class CitationEvalResult(CamelModel):
 class ArithmeticEvalResult(CamelModel):
     """Verification of stated mathematical reasoning figures against oracle."""
 
-    stated_emi: int | None = None
+    stated_emi: int | str | None = None
     oracle_emi: int
     emi_diff: int | None = None
     emi_match: bool = False
-    stated_foir: float | None = None
+    emi_stated: bool = False
+    emi_cannot_compute: bool = False
+
+    stated_foir: float | str | None = None
     oracle_foir: float | None = None
     foir_diff: float | None = None
     foir_match: bool = False
+    foir_stated: bool = False
+    foir_cannot_compute: bool = False
 
 
 class CaseEvalResult(CamelModel):

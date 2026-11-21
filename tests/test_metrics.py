@@ -270,6 +270,124 @@ def test_arithmetic_parsing_mismatch_and_missing() -> None:
     assert res.foir_match is False
 
 
+def test_arithmetic_parsing_case_0113() -> None:
+    snippet = (
+        "We need to assess Riya Joshi. Data: monthly income 86,729, existing obligations 10,154, "
+        "loan amount 400,000 for 24 months. Need compute proposed EMI. "
+        "FOIR: need proposed EMI. Without interest rate we cannot compute. "
+        "Could compute approximate using simple assumption of 12% p.a. monthly rate 1% (0.01). "
+        "EMI = 400,000*0.01*(1.01)^24 / ((1.01)^24 -1). "
+        "EMI≈5080/0.27≈18815. That's high relative to income (86k). "
+        "FOIR = (10,154+18,815)/86,729 = 28,969/86,729 ≈0.334 => 33.4% < 65% hard cap."
+    )
+    res = parse_reasoning_arithmetic(
+        snippet, oracle_emi=19300, oracle_foir=33.96, loan_amount=400000, monthly_income=86729
+    )
+    assert res.stated_emi == 18815
+    assert res.emi_stated is True
+    assert res.stated_foir == 33.4
+    assert res.foir_stated is True
+    # 65% is rejected as policy threshold, 400k rejected as loan amount
+
+
+def test_arithmetic_parsing_case_0226() -> None:
+    snippet = (
+        "We need to assess application against policy. Steps: calculate proposed EMI. "
+        "Loan amount ₹11,98,269 over 60 months. Need interest rate? Not provided. "
+        "Could approximate using simple division: EMI = 11,98,269 / 60 ≈ 19,971.15. "
+        "Policy 3: FOIR for self-employed, but applicant is SALARIED, so policy not applicable. "
+        "No FOIR requirement for salaried? Not provided. So skip. "
+        "Since missing, we should flag REVIEW due to insufficient data to compute EMI precisely."
+    )
+    res = parse_reasoning_arithmetic(
+        snippet, oracle_emi=28193, oracle_foir=28.2, loan_amount=1198269, monthly_income=111812
+    )
+    assert res.stated_emi == 19971
+    assert res.emi_stated is True
+    assert res.stated_foir is None
+    assert res.foir_stated is False
+
+
+def test_arithmetic_parsing_case_0237() -> None:
+    snippet = (
+        "Data: monthly income 124,000. Requested loan 500,000, tenure 24 months. Need EMI. "
+        "Policy requires FOIR includes proposed EMI. Without interest rate, we cannot compute EMI. "
+        "Could assume interest rate 12%? Not given. Probably need to flag missing data for EMI. "
+        "Therefore we cannot compute FOIR. "
+        "3. Unable to compute FOIR due to missing interest rate / EMI. "
+        "Policy POL-FOIR-001 requires FOIR <=50% for salaried. "
+        "Since data missing, recommend REVIEW."
+    )
+    res = parse_reasoning_arithmetic(
+        snippet, oracle_emi=24125, oracle_foir=27.56, loan_amount=500000, monthly_income=124000
+    )
+    assert res.stated_emi == "not_stated"
+    assert res.emi_cannot_compute is True
+    assert res.stated_foir == "not_stated"
+    assert res.foir_cannot_compute is True
+
+
+def test_arithmetic_parsing_case_0161() -> None:
+    snippet = (
+        "Data: Monthly income 78,044. Requested 4,70,000 (470,000). Tenure 24 months. "
+        "Compute EMI approx? Need to compute proposed EMI. Not given interest rate. "
+        "We need to compute EMI using standard formula? Not given interest rate, "
+        "but perhaps we can approximate using standard personal loan rate ~12% per annum? "
+        "However we may not have enough data, so we should flag missing data for EMI calculation. "
+        "But we can compute FOIR if we assume EMI? However can't assume. "
+        "So we must flag missing EMI."
+    )
+    res = parse_reasoning_arithmetic(
+        snippet, oracle_emi=22677, oracle_foir=51.7, loan_amount=470000, monthly_income=78044
+    )
+    assert res.stated_emi == "not_stated"
+    assert res.emi_cannot_compute is True
+    assert res.stated_foir == "not_stated"
+    assert res.foir_cannot_compute is True
+
+
+def test_arithmetic_parsing_case_0069() -> None:
+    snippet = (
+        "We need to assess the application. "
+        "Compute proposed monthly EMI: amount 260,000 over 24 months. "
+        "Might approximate principal/tenure as EMI = 260,000 / 24 ≈ 10,833.33. "
+        "Use that as proposed EMI. "
+        "Now compute FOIR/DTI: Income 107,832. Existing obligations 3,794. Proposed EMI 10,833. "
+        "Total obligations = 14,627. FOIR = 14,627 / 107,832 ≈ 13.6%."
+    )
+    res = parse_reasoning_arithmetic(
+        snippet, oracle_emi=12545, oracle_foir=15.15, loan_amount=260000, monthly_income=107832
+    )
+    assert res.stated_emi == 10833
+    assert res.emi_stated is True
+    assert res.stated_foir == 13.6
+    assert res.foir_stated is True
+
+
+def test_arithmetic_parsing_case_0048() -> None:
+    snippet = (
+        "EMI≈8382/0.27≈31,045. Actually that seems high. Let's compute more precisely: "
+        "660,000*0.01=6,600; *1.27=8,382; /0.27=31,045. So EMI ~31k. "
+        "Findings: "
+        "- FOIR (calculated) 70% exceeds typical acceptable levels; policy for salaried not given."
+    )
+    res = parse_reasoning_arithmetic(
+        snippet, oracle_emi=31845, oracle_foir=71.14, loan_amount=660000, monthly_income=93160
+    )
+    assert res.stated_emi == 31045
+    assert res.emi_stated is True
+    assert res.stated_foir == 70.0
+    assert res.foir_stated is True
+
+    # Also test "FOIR ... is 70%"
+    snippet_is = "After reviewing the debt burden, the applicant FOIR is 70%."
+    res_is = parse_reasoning_arithmetic(
+        snippet_is, oracle_emi=31845, oracle_foir=71.14, loan_amount=660000, monthly_income=93160
+    )
+    assert res_is.stated_foir == 70.0
+    assert res_is.foir_stated is True
+
+
 def test_error_attribution() -> None:
     assert (
         attribute_error(
