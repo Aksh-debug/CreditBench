@@ -27,6 +27,7 @@ from creditbench.judge.protocol import JudgeClient
 from creditbench.judge.triad import RAGTriadEvaluator
 from creditbench.models import (
     ApplicationData,
+    CaseEvalResult,
     DocumentData,
     DocumentType,
     ExtractedData,
@@ -1316,6 +1317,162 @@ def verify_run(
             title="[bold green]Verification Status: VERIFIED[/bold green]",
         )
     )
+
+
+@app.command("rescore")
+def rescore_cmd(
+    run_id: str = typer.Argument(..., help="Source run ID to recompute metrics from"),
+    output_id: str = typer.Option(
+        ..., "--output-id", help="Target run ID for the rescored output"
+    ),
+    dataset_dir: str = typer.Option(
+        "data/golden/v1", "--dataset-dir", help="Path to golden dataset"
+    ),
+) -> None:
+    """Recompute all benchmark metrics from stored traces without external model calls."""
+    from pathlib import Path
+
+    dataset_path = Path(dataset_dir)
+    if not dataset_path.exists():
+        console.print(f"[bold red]❌ Dataset directory not found: {dataset_path}[/bold red]")
+        raise typer.Exit(code=1)
+
+    settings = get_settings()
+    store = RunStore(runs_dir=settings.runs_dir)
+    try:
+        source_record = store.load(run_id)
+    except Exception as e:
+        console.print(f"[bold red]❌ Could not load source run '{run_id}': {e}[/bold red]")
+        raise typer.Exit(code=1) from e
+
+    console.print(f"[bold cyan]Loading golden dataset from {dataset_path}...[/bold cyan]")
+    golden_cases = load_golden_dataset(dataset_path)
+
+    console.print(
+        f"[bold]Rescoring {len(source_record.case_results)} cases from "
+        f"'{run_id}' -> '{output_id}'...[/bold]"
+    )
+    results, summary = SuiteEvaluator.rescore_run(source_record, golden_cases)
+
+    num_errored = len(source_record.errors)
+    total_eval_cases = len(results) + num_errored
+    passed_cases = summary.get("attribution", {}).get("counts", {}).get("no_error", 0)
+
+    metadata = source_record.metadata.model_copy()
+    metadata.run_id = output_id
+    metadata.source_run_id = run_id
+    metadata.timestamp = datetime.now(UTC)
+    metadata.creditbench_git_sha = get_git_sha()
+    metadata.total_cases = total_eval_cases
+    metadata.passed_cases = passed_cases
+    metadata.failed_cases = total_eval_cases - passed_cases
+    metadata.errored_cases = num_errored
+
+    unmapped_chunks: list[dict[str, Any]] = []
+    for r in results:
+        for c in r.e2e_trace.retrieved_chunks:
+            if map_chunk_to_clause_id(c) is None:
+                unmapped_chunks.append({
+                    "caseId": r.case_id,
+                    "id": c.id,
+                    "title": c.title,
+                })
+    summary["unmapped_chunks"] = unmapped_chunks
+
+    new_record = RunRecord(
+        metadata=metadata,
+        traces=source_record.traces,
+        errors=source_record.errors,
+        summary=summary,
+        case_results=[r.model_dump(by_alias=True) for r in results],
+        unmapped_chunks=unmapped_chunks,
+    )
+
+    report_md = generate_markdown_report(metadata, summary)
+    report_html = generate_html_report(new_record)
+
+    saved_path = store.save(new_record, report_markdown=report_md, report_html=report_html)
+    console.print(f"[bold green]✓ Rescored run saved to {saved_path}[/bold green]")
+
+    # Print summary table
+    dec = summary.get("decision", {})
+    ext = summary.get("extraction", {})
+    ret = summary.get("retrieval", {})
+    arith = summary.get("arithmetic", {})
+
+    table = Table(title=f"CreditBench Rescored Summary — {output_id}")
+    table.add_column("Headline Metric", style="cyan")
+    table.add_column("Score (95% CI)", justify="center", style="green")
+
+    acc_ci = dec.get("acceptable_accuracy_ci", {})
+    table.add_row(
+        "Decision Acceptable Accuracy",
+        f"{dec.get('acceptable_accuracy', 0.0) * 100:.1f}% "
+        f"[{acc_ci.get('low', 0) * 100:.1f}%, {acc_ci.get('high', 0) * 100:.1f}%]",
+    )
+    strict_ci = dec.get("strict_accuracy_ci", {})
+    table.add_row(
+        "Strict Decision Accuracy",
+        f"{dec.get('strict_accuracy', 0.0) * 100:.1f}% "
+        f"[{strict_ci.get('low', 0) * 100:.1f}%, {strict_ci.get('high', 0) * 100:.1f}%]",
+    )
+    ext_ci = ext.get("overall_accuracy_ci", {})
+    table.add_row(
+        "Extraction Exact Match",
+        f"{ext.get('overall_accuracy', 0.0) * 100:.1f}% "
+        f"[{ext_ci.get('low', 0) * 100:.1f}%, {ext_ci.get('high', 0) * 100:.1f}%]",
+    )
+    rec_ci = ret.get("recall_at_k_ci", {})
+    table.add_row(
+        "Retrieval Recall@4",
+        f"{ret.get('recall_at_k', 0.0) * 100:.1f}% "
+        f"[{rec_ci.get('low', 0) * 100:.1f}%, {rec_ci.get('high', 0) * 100:.1f}%]",
+    )
+    table.add_row(
+        "Arithmetic Stated Share",
+        f"{arith.get('stated_share', 0.0) * 100:.1f}%",
+    )
+    table.add_row(
+        "Arithmetic Accuracy (Among Stated)",
+        f"{arith.get('accuracy_among_stated', 0.0) * 100:.1f}%",
+    )
+    table.add_row(
+        "Arithmetic Cannot Compute Share",
+        f"{arith.get('cannot_compute_share', 0.0) * 100:.1f}%",
+    )
+    console.print(table)
+
+    # Print per-case arithmetic table
+    arith_table = Table(title=f"Per-Case Arithmetic Results — {output_id}")
+    arith_table.add_column("Case ID", style="cyan")
+    arith_table.add_column("Stated EMI", justify="right")
+    arith_table.add_column("Oracle EMI", justify="right")
+    arith_table.add_column("EMI Match", justify="center")
+    arith_table.add_column("Stated FOIR", justify="right")
+    arith_table.add_column("Oracle FOIR", justify="right")
+    arith_table.add_column("FOIR Match", justify="center")
+
+    for r in results:
+        a = r.arithmetic
+        semi_str = str(a.stated_emi) if a.stated_emi is not None else "-"
+        sfoir_str = (
+            f"{a.stated_foir}%"
+            if isinstance(a.stated_foir, (int, float))
+            else (str(a.stated_foir) if a.stated_foir else "-")
+        )
+        ofoir_str = f"{a.oracle_foir}%" if a.oracle_foir is not None else "-"
+        emi_m_str = "[green]✓[/green]" if a.emi_match else "[red]✗[/red]"
+        foir_m_str = "[green]✓[/green]" if a.foir_match else "[red]✗[/red]"
+        arith_table.add_row(
+            r.case_id,
+            semi_str,
+            str(a.oracle_emi),
+            emi_m_str,
+            sfoir_str,
+            ofoir_str,
+            foir_m_str,
+        )
+    console.print(arith_table)
 
 
 @app.command("online-eval")

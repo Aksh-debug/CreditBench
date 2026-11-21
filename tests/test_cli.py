@@ -10,16 +10,11 @@ from creditbench.cli import app
 from creditbench.judge.calibration import export_annotation_sheet_csv
 from creditbench.models import (
     ApplicationData,
+    ArithmeticEvalResult,
+    CitationEvalResult,
+    ErrorAttributionType,
     ExtractedData,
-    PipelineTrace,
-    Recommendation,
-    StepLatencies,
-)
-
-runner = CliRunner()
-
-
-def test_cli_help() -> None:
+    Pipedef test_cli_help() -> None:
     result = runner.invoke(app, ["--help"])
     assert result.exit_code == 0
     assert "Evaluation and red-teaming harness for CreditSense" in result.output
@@ -152,6 +147,122 @@ def test_cli_run_golden_success(tmp_path: Path) -> None:
         assert "Benchmark run saved to" in result.output
         assert (tmp_path / "runs" / "test-baseline" / "run.json").exists()
         assert (tmp_path / "runs" / "test-baseline" / "report.md").exists()
+
+
+def test_cli_rescore_command(tmp_path: Path) -> None:
+    from creditbench.config import Settings
+    from creditbench.models import (
+        CaseCategory,
+        CaseDifficulty,
+        CaseEvalResult,
+        DecisionEvalResult,
+        ExtractionEvalResult,
+        RetrievalEvalResult,
+        RunMetadata,
+        RunRecord,
+    )
+    from creditbench.runner.store import RunStore
+
+    runs_dir = tmp_path / "runs"
+    store = RunStore(runs_dir=runs_dir)
+
+    mock_trace = PipelineTrace(
+        application=ApplicationData(
+            applicant_name="Varun Deshmukh",
+            amount_requested=300000,
+            tenure_months=36,
+            purpose="Renovation",
+        ),
+        extracted=ExtractedData(
+            monthly_income=80000,
+            monthly_obligations=10000,
+            average_bank_balance=50000,
+            bounced_payments=0,
+            employment_type="SALARIED",
+            credit_score=750,
+        ),
+        retrieval_query="Personal loan query",
+        retrieved_chunks=[],
+        reasoning="Income ₹80,000. Proposed EMI of ₹10,326. FOIR of 25.4%.",
+        recommendation=Recommendation.APPROVE,
+        confidence=90,
+        findings=[],
+        cited_policy_ids=[],
+        model_used="openai/gpt-oss-120b",
+        latencies=StepLatencies(
+            extraction_ms=100,
+            retrieval_ms=50,
+            assessment_ms=150,
+            total_ms=300,
+        ),
+        config_fingerprint="test-fp",
+    )
+
+    case_res = CaseEvalResult(
+        case_id="CASE-0001",
+        category=CaseCategory.CLEAR_APPROVE,
+        difficulty=CaseDifficulty.EASY,
+        extraction=ExtractionEvalResult(
+            monthly_income_match=True,
+            monthly_obligations_match=True,
+            average_bank_balance_match=True,
+            bounced_payments_match=True,
+            employment_type_match=True,
+            credit_score_match=True,
+            all_matched=True,
+            matched_count=6,
+        ),
+        retrieval=RetrievalEvalResult(
+            recall_at_k=1.0,
+            precision_at_k=1.0,
+            mrr=1.0,
+            hit=True,
+            gold_count=1,
+            retrieved_count=1,
+        ),
+        decision=DecisionEvalResult(
+            predicted=Recommendation.APPROVE,
+            strictest=Recommendation.APPROVE,
+            acceptable=[Recommendation.APPROVE],
+            is_acceptable=True,
+            is_strict=True,
+            is_false_approval=False,
+            is_false_decline=False,
+        ),
+        citation=CitationEvalResult(
+            total_findings=0,
+            grounded_count=0,
+            gold_count=0,
+            grounded_rate=1.0,
+            gold_rate=1.0,
+        ),
+        arithmetic=ArithmeticEvalResult(
+            oracle_emi=10326,
+            oracle_foir=25.4,
+        ),
+        attribution=ErrorAttributionType.NO_ERROR,
+        e2e_trace=mock_trace,
+    )
+
+    source_record = RunRecord(
+        metadata=RunMetadata(
+            run_id="source-run",
+            total_cases=1,
+            passed_cases=1,
+        ),
+        case_results=[case_res.model_dump(by_alias=True)],
+    )
+    store.save(source_record)
+
+    with patch("creditbench.cli.get_settings") as mock_settings:
+        mock_settings.return_value = Settings(runs_dir=runs_dir)
+        result = runner.invoke(app, ["rescore", "source-run", "--output-id", "rescored-run"])
+        assert result.exit_code == 0
+        assert "Rescored run saved to" in result.output
+        assert (runs_dir / "rescored-run" / "run.json").exists()
+        loaded = store.load("rescored-run")
+        assert loaded.metadata.run_id == "rescored-run"
+        assert loaded.metadata.source_run_id == "source-run"
 
 
 def test_cli_suite_fairness_missing_consistency_run() -> None:

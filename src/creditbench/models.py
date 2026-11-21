@@ -165,6 +165,7 @@ class RunMetadata(CamelModel):
     passed_cases: int = 0
     failed_cases: int = 0
     errored_cases: int = 0
+    source_run_id: str | None = None
 
 
 class CaseCategory(StrEnum):

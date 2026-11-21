@@ -28,6 +28,7 @@ from creditbench.models import (
     PipelineInput,
     PipelineTrace,
     Recommendation,
+    RunRecord,
 )
 from creditbench.oracle.calculator import calculate_foir, calculate_monthly_emi
 from creditbench.sut.protocol import SystemUnderTest
@@ -501,3 +502,107 @@ class SuiteEvaluator:
                 "total_tokens": total_tokens,
             },
         }
+
+    @classmethod
+    def rescore_run(
+        cls,
+        record: RunRecord,
+        golden_cases: list[GoldenCase],
+    ) -> tuple[list[CaseEvalResult], dict[str, Any]]:
+        """Recompute every metric from the traces stored in an existing run record.
+
+        Makes zero external network calls (no CreditSense, Groq, or Cohere).
+        """
+        cases_by_id = {c.case_id: c for c in golden_cases}
+        results: list[CaseEvalResult] = []
+
+        for cr in record.case_results:
+            cid = cr.get("caseId") or cr.get("case_id")
+            if not cid or cid not in cases_by_id:
+                continue
+            case = cases_by_id[cid]
+
+            e2e_data = cr.get("e2ETrace") or cr.get("e2eTrace") or cr.get("e2e_trace")
+            if not e2e_data:
+                continue
+            e2e_trace = PipelineTrace.model_validate(e2e_data)
+
+            override_data = cr.get("overrideTrace") or cr.get("override_trace")
+            override_trace = (
+                PipelineTrace.model_validate(override_data) if override_data else None
+            )
+
+            extraction_res = evaluate_extraction(case.gold_extracted, e2e_trace.extracted)
+            retrieval_res = evaluate_retrieval(
+                case.gold_clause_ids,
+                e2e_trace.retrieved_chunks,
+                decisive_clause_ids=case.decisive_clause_ids,
+                supporting_clause_ids=case.supporting_clause_ids,
+            )
+            decision_res = evaluate_decision(
+                e2e_trace.recommendation,
+                case.strictest_recommendation,
+                case.acceptable_recommendations,
+            )
+            citation_res = evaluate_citations(
+                e2e_trace.findings,
+                e2e_trace.retrieved_chunks,
+                case.gold_clause_ids,
+            )
+
+            oracle_emi = calculate_monthly_emi(
+                case.application.amount_requested, case.application.tenure_months
+            )
+            existing_obligations = case.gold_extracted.monthly_obligations or 0
+            oracle_foir = calculate_foir(
+                existing_obligations=existing_obligations,
+                proposed_emi=oracle_emi,
+                net_monthly_income=case.gold_extracted.monthly_income,
+            )
+            arithmetic_res = parse_reasoning_arithmetic(
+                e2e_trace.reasoning,
+                oracle_emi,
+                oracle_foir,
+                loan_amount=case.application.amount_requested,
+                monthly_income=case.gold_extracted.monthly_income,
+            )
+
+            if override_trace is not None:
+                override_decision = evaluate_decision(
+                    override_trace.recommendation,
+                    case.strictest_recommendation,
+                    case.acceptable_recommendations,
+                )
+                attribution = attribute_error(
+                    e2e_is_correct=decision_res.is_acceptable,
+                    override_is_correct=override_decision.is_acceptable,
+                    extraction_matches_gold=extraction_res.all_matched,
+                    e2e_decision=str(e2e_trace.recommendation),
+                    override_decision=str(override_trace.recommendation),
+                )
+            else:
+                attribution = (
+                    ErrorAttributionType.NO_ERROR
+                    if decision_res.is_acceptable
+                    else ErrorAttributionType.ASSESSMENT_RETRIEVAL_ERROR
+                )
+
+            results.append(
+                CaseEvalResult(
+                    case_id=case.case_id,
+                    category=case.category,
+                    difficulty=case.difficulty,
+                    extraction=extraction_res,
+                    retrieval=retrieval_res,
+                    decision=decision_res,
+                    citation=citation_res,
+                    arithmetic=arithmetic_res,
+                    attribution=attribution,
+                    e2e_trace=e2e_trace,
+                    override_trace=override_trace,
+                )
+            )
+
+        evaluator = cls(sut=None, cases=golden_cases)  # type: ignore[arg-type]
+        summary = evaluator.aggregate_metrics(results, errors=record.errors)
+        return results, summary
