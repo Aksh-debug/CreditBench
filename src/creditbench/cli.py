@@ -272,6 +272,9 @@ def ping(
 def run_golden(
     cases: int | None = typer.Option(None, "--cases", help="Limit number of cases to evaluate"),
     run_id: str = typer.Option("v1-baseline", "--run-id", help="Identifier for persisted run"),
+    resume: str | None = typer.Option(
+        None, "--resume", help="Resume an interrupted run by ID, skipping completed cases"
+    ),
     dataset_dir: str = typer.Option(
         "data/golden/v1", "--dataset-dir", help="Path to golden dataset"
     ),
@@ -300,6 +303,28 @@ def run_golden(
     golden_cases = load_golden_dataset(dataset_path)
     if cases is not None:
         golden_cases = stratified_sample(golden_cases, cases)
+
+    effective_run_id = resume if resume else run_id
+    store = RunStore(runs_dir=settings.runs_dir)
+    existing_record: RunRecord | None = None
+    existing_results: list[CaseEvalResult] = []
+
+    if resume:
+        try:
+            existing_record = store.load(resume)
+            existing_results, _ = SuiteEvaluator.rescore_run(existing_record, golden_cases)
+            completed_case_ids = {r.case_id for r in existing_results}
+            original_count = len(golden_cases)
+            golden_cases = [c for c in golden_cases if c.case_id not in completed_case_ids]
+            console.print(
+                f"[bold cyan]Resuming run '{resume}': {len(completed_case_ids)}/{original_count} "
+                f"cases already completed, {len(golden_cases)} remaining.[/bold cyan]"
+            )
+        except Exception as e:
+            console.print(
+                f"[bold yellow]⚠️ Could not load existing run for resume '{resume}': "
+                f"starting fresh ({e})[/bold yellow]"
+            )
 
     total_eval_cases = len(golden_cases)
     multiplier = 1 if no_override else 2
@@ -333,10 +358,21 @@ def run_golden(
             console.print("[bold green]✓ SUT reachable. Starting benchmark run...[/bold green]")
 
             # 2. Run evaluation
-            evaluator = SuiteEvaluator(
-                sut=client, cases=golden_cases, eval_with_override=not no_override
-            )
-            results, summary = await evaluator.run_suite()
+            if golden_cases:
+                evaluator = SuiteEvaluator(
+                    sut=client, cases=golden_cases, eval_with_override=not no_override
+                )
+                new_results, _ = await evaluator.run_suite()
+                results = existing_results + new_results
+                all_errors = (
+                    existing_record.errors if existing_record else []
+                ) + evaluator.errors
+                summary = evaluator.aggregate_metrics(results, errors=all_errors)
+            else:
+                results = existing_results
+                all_errors = existing_record.errors if existing_record else []
+                evaluator = SuiteEvaluator(sut=client, cases=[])
+                summary = evaluator.aggregate_metrics(results, errors=all_errors)
 
             # 3. Create run record
             creditsense_sha = await client.get_sut_git_sha()
@@ -346,18 +382,18 @@ def run_golden(
                 else ""
             )
 
-            num_errored = len(evaluator.errors)
-            total_eval_cases = len(results) + num_errored
+            num_errored = len(all_errors)
+            total_cases_count = len(results) + num_errored
             passed_cases = summary.get("attribution", {}).get("counts", {}).get("no_error", 0)
 
             metadata = RunMetadata(
-                run_id=run_id,
+                run_id=effective_run_id,
                 timestamp=datetime.now(UTC),
                 creditsense_git_sha=creditsense_sha,
                 creditbench_git_sha=get_git_sha(),
                 config_fingerprint=config_fp,
                 random_seed=42,
-                total_cases=total_eval_cases,
+                total_cases=total_cases_count,
                 passed_cases=passed_cases,
                 failed_cases=total_eval_cases - passed_cases,
                 errored_cases=num_errored,
