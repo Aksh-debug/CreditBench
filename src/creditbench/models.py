@@ -150,6 +150,7 @@ class PipelineTrace(CamelModel):
     latencies: StepLatencies
     token_usage: TokenUsage | None = None
     config_fingerprint: str
+    from_cache: bool = False
 
 
 class RunMetadata(CamelModel):

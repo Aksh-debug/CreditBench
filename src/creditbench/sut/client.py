@@ -44,6 +44,8 @@ class CreditSenseHttpClient(SystemUnderTest):
         )
         self._semaphore = asyncio.Semaphore(self.settings.sut_max_concurrency)
         self._sut_git_sha: str = ""
+        self._sut_config_fingerprint: str = ""
+        self._metadata_fetched: bool = False
 
     async def close(self) -> None:
         """Close the underlying HTTP client if created internally."""
@@ -57,9 +59,10 @@ class CreditSenseHttpClient(SystemUnderTest):
         await self.close()
 
     def _get_cache_path(self, endpoint: str, payload: dict[str, Any]) -> Path:
-        """Compute deterministic on-disk cache path for a request."""
+        """Compute deterministic on-disk cache path for a request, scoped to SUT version."""
         serialized = json.dumps(payload, sort_keys=True, default=str)
-        key = hashlib.sha256(f"{endpoint}:{serialized}".encode()).hexdigest()
+        version_prefix = f"{self._sut_git_sha}:{self._sut_config_fingerprint}:"
+        key = hashlib.sha256(f"{version_prefix}{endpoint}:{serialized}".encode()).hexdigest()
         return self.settings.sut_cache_dir / f"{key}.json"
 
     def _read_cache(self, cache_path: Path) -> dict[str, Any] | None:
@@ -94,7 +97,7 @@ class CreditSenseHttpClient(SystemUnderTest):
             cached = self._read_cache(cache_path)
             if cached is not None:
                 logger.debug("sut_cache_hit", endpoint=endpoint, path=str(cache_path))
-                return cached
+                return {**cached, "fromCache": True}
 
         max_attempts = 6
         async with self._semaphore:
@@ -153,7 +156,7 @@ class CreditSenseHttpClient(SystemUnderTest):
                 data: dict[str, Any] = res.json()
                 if use_cache:
                     self._write_cache(cache_path, data)
-                return data
+                return {**data, "fromCache": False}
 
         raise SUTError(f"Max retries exhausted for {endpoint}")
 
@@ -182,23 +185,44 @@ class CreditSenseHttpClient(SystemUnderTest):
             )
 
         data = res.json()
-        self._sut_git_sha = str(data.get("gitSha") or data.get("git_sha") or "")
+        self._extract_metadata_from_policy_response(data)
         chunks_raw = data.get("chunks", [])
         return [PolicyChunkSummary.model_validate(c) for c in chunks_raw]
+
+    def _extract_metadata_from_policy_response(self, data: dict[str, Any]) -> None:
+        """Extract gitSha and configFingerprint from /api/eval/policy response."""
+        self._sut_git_sha = str(data.get("gitSha") or data.get("git_sha") or "unknown")
+        fp = str(data.get("configFingerprint") or data.get("config_fingerprint") or "")
+        if not fp:
+            chunks = data.get("chunks")
+            if chunks is not None:
+                fp = hashlib.sha256(
+                    json.dumps(chunks, sort_keys=True, default=str).encode()
+                ).hexdigest()
+            else:
+                fp = "unknown"
+        self._sut_config_fingerprint = fp
+        self._metadata_fetched = True
+
+    async def fetch_sut_metadata(self) -> tuple[str, str]:
+        """Fetch CreditSense git SHA and config fingerprint once from /api/eval/policy."""
+        if self._metadata_fetched:
+            return self._sut_git_sha, self._sut_config_fingerprint
+        try:
+            res = await self._client.get("/api/eval/policy")
+            if res.status_code == 200:
+                self._extract_metadata_from_policy_response(res.json())
+                return self._sut_git_sha, self._sut_config_fingerprint
+        except Exception as e:
+            logger.debug("fetch_sut_metadata_failed", error=str(e))
+        return self._sut_git_sha or "unknown", self._sut_config_fingerprint or "unknown"
 
     async def get_sut_git_sha(self) -> str:
         """Fetch git commit SHA reported by CreditSense /api/eval/policy."""
         if self._sut_git_sha:
             return self._sut_git_sha
-        try:
-            res = await self._client.get("/api/eval/policy")
-            if res.status_code == 200:
-                data = res.json()
-                self._sut_git_sha = str(data.get("gitSha") or data.get("git_sha") or "")
-                return self._sut_git_sha
-        except Exception as e:
-            logger.debug("get_sut_git_sha_failed", error=str(e))
-        return "unknown"
+        sha, _ = await self.fetch_sut_metadata()
+        return sha
 
     async def ping(self) -> bool:
         """Ping the SUT to verify readiness."""

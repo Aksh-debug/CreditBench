@@ -179,12 +179,48 @@ async def test_run_pipeline_success_and_cache(
         # First call: hits the network
         trace1 = await client.run_pipeline(sample_input)
         assert trace1.recommendation == "APPROVE"
+        assert trace1.from_cache is False
         assert route.call_count == 1
 
         # Second identical call: hits the on-disk cache!
         trace2 = await client.run_pipeline(sample_input)
         assert trace2.recommendation == "APPROVE"
+        assert trace2.from_cache is True
         assert route.call_count == 1  # Network route was NOT called again
+
+
+@respx.mock
+async def test_run_pipeline_different_sha_is_cache_miss(
+    test_settings: Settings, sample_input: PipelineInput, mock_trace_dict: dict[str, Any]
+) -> None:
+    policy_route = respx.get("http://mock-creditsense.test/api/eval/policy").mock(
+        side_effect=[
+            Response(200, json={"chunks": [], "gitSha": "sha-v1", "configFingerprint": "fp-1"}),
+            Response(200, json={"chunks": [], "gitSha": "sha-v2", "configFingerprint": "fp-1"}),
+        ]
+    )
+    run_route = respx.post("http://mock-creditsense.test/api/eval/run").mock(
+        return_value=Response(200, json=mock_trace_dict)
+    )
+
+    async with CreditSenseHttpClient(settings=test_settings) as client1:
+        await client1.fetch_sut_metadata()
+        t1 = await client1.run_pipeline(sample_input)
+        assert t1.from_cache is False
+        assert run_route.call_count == 1
+
+        # Same client (same SHA): cache hit
+        t2 = await client1.run_pipeline(sample_input)
+        assert t2.from_cache is True
+        assert run_route.call_count == 1
+
+    async with CreditSenseHttpClient(settings=test_settings) as client2:
+        await client2.fetch_sut_metadata()
+        # Different SHA: cache miss!
+        t3 = await client2.run_pipeline(sample_input)
+        assert t3.from_cache is False
+        assert run_route.call_count == 2
+    assert policy_route.call_count == 2
 
 
 @respx.mock

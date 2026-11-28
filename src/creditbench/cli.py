@@ -357,6 +357,9 @@ def run_golden(
 
             console.print("[bold green]✓ SUT reachable. Starting benchmark run...[/bold green]")
 
+            # Fetch CreditSense version & config fingerprint once at the start
+            await client.fetch_sut_metadata()
+
             # 2. Run evaluation
             if golden_cases:
                 evaluator = SuiteEvaluator(
@@ -1335,6 +1338,8 @@ def verify_run(
         table.add_row(c.name, status_str, c.detail)
 
     console.print(table)
+    cached_count = sum(1 for t in record.traces if t.from_cache)
+    console.print(f"[dim]Traces served from cache: {cached_count}/{len(record.traces)}[/dim]")
 
     if not all_passed:
         failed_count = sum(1 for c in checks if not c.passed)
