@@ -14,6 +14,7 @@ from typing import Any
 import structlog
 
 from creditbench.datasets.sampling import stratified_sample
+from creditbench.exceptions import SUTDailyLimitError
 from creditbench.metrics.arithmetic import parse_reasoning_arithmetic
 from creditbench.metrics.attribution import attribute_error
 from creditbench.metrics.citation import evaluate_citations
@@ -186,6 +187,8 @@ class SuiteEvaluator:
                 results.append(res)
                 if on_case_complete is not None:
                     on_case_complete(res)
+            except SUTDailyLimitError:
+                raise
             except Exception as exc:
                 logger.error(
                     "case_evaluation_failed",

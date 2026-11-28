@@ -35,6 +35,24 @@ class SUTResponseError(SUTError):
         self.response_body = response_body
 
 
+class SUTDailyLimitError(SUTError):
+    """Raised when the SUT hits a daily or trial quota limit that should pause the run."""
+
+    def __init__(
+        self,
+        message: str,
+        provider: str = "Groq",
+        reset_in: str = "unknown",
+        status_code: int = 429,
+        response_body: str = "",
+    ) -> None:
+        super().__init__(message)
+        self.provider = provider
+        self.reset_in = reset_in
+        self.status_code = status_code
+        self.response_body = response_body
+
+
 class ConfigurationError(CreditBenchError):
     """Raised when an invalid or missing configuration is encountered."""
 

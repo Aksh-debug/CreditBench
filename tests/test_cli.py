@@ -539,6 +539,94 @@ def test_cli_run_golden_resume_changed_sha_fails(tmp_path: Path) -> None:
         assert "Cannot resume run 'sha-test'" in res.output
 
 
+def test_cli_run_golden_daily_limit_exits_75(tmp_path: Path) -> None:
+    from creditbench.config import Settings
+    from creditbench.exceptions import SUTDailyLimitError
+    from creditbench.runner.store import RunStore
+
+    runs_dir = tmp_path / "runs"
+    store = RunStore(runs_dir=runs_dir)
+
+    mock_trace = PipelineTrace(
+        application=ApplicationData(
+            applicant_name="Varun Deshmukh",
+            amount_requested=300000,
+            tenure_months=36,
+            purpose="Renovation",
+        ),
+        extracted=ExtractedData(
+            monthly_income=80000,
+            monthly_obligations=10000,
+            average_bank_balance=50000,
+            bounced_payments=0,
+            employment_type="SALARIED",
+            credit_score=750,
+        ),
+        retrieval_query="Personal loan query",
+        retrieved_chunks=[],
+        reasoning="Income ₹80,000. Proposed EMI of ₹10,326.",
+        recommendation=Recommendation.APPROVE,
+        confidence=90,
+        findings=[],
+        cited_policy_ids=[],
+        model_used="openai/gpt-oss-120b",
+        latencies=StepLatencies(
+            extraction_ms=100,
+            retrieval_ms=50,
+            assessment_ms=150,
+            total_ms=300,
+        ),
+        config_fingerprint="test-fp",
+    )
+
+    call_count = 0
+
+    async def _run_then_tpd(*args: object, **kwargs: object) -> PipelineTrace:
+        nonlocal call_count
+        call_count += 1
+        # 2 calls per case: hit daily limit on 3rd case (5th call)
+        if call_count >= 5:
+            raise SUTDailyLimitError(
+                "tokens per day reached",
+                provider="Groq",
+                reset_in="12m30s",
+                status_code=429,
+            )
+        return mock_trace
+
+    with (
+        patch("creditbench.cli.CreditSenseHttpClient.ping", new_callable=AsyncMock) as mock_ping,
+        patch(
+            "creditbench.cli.CreditSenseHttpClient.fetch_sut_metadata",
+            new_callable=AsyncMock,
+            return_value=("sha-1", "fp-1"),
+        ),
+        patch(
+            "creditbench.cli.CreditSenseHttpClient.run_pipeline",
+            side_effect=_run_then_tpd,
+        ),
+        patch("creditbench.cli.subprocess.run") as mock_subproc,
+        patch("creditbench.cli.get_settings") as mock_settings,
+    ):
+        mock_ping.return_value = True
+        mock_settings.return_value = Settings(runs_dir=runs_dir)
+
+        res = runner.invoke(
+            app,
+            ["run", "golden", "--cases", "5", "--yes", "--run-id", "tpd-test"],
+        )
+        assert res.exit_code == 75
+        assert "GROQ DAILY LIMIT REACHED — RUN PAUSED" in res.output
+        assert "Completed: 2/5" in res.output
+        assert "Limit resets in: 12m30s" in res.output
+
+        meta, partial_results, partial_errors = store.load_partial("tpd-test")
+        assert meta is not None
+        assert len(partial_results) == 2
+        assert len(partial_errors) == 0  # Current case NOT counted as errored
+        _ = mock_subproc
+
+
 def test_cli_suite_fairness_missing_consistency_run() -> None:
     result = runner.invoke(app, ["suite", "fairness"])
     assert result.exit_code == 1

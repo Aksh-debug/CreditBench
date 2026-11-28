@@ -10,6 +10,7 @@ from httpx import Response
 from creditbench.config import Settings
 from creditbench.exceptions import (
     SUTAuthError,
+    SUTDailyLimitError,
     SUTResponseError,
 )
 from creditbench.models import (
@@ -266,3 +267,56 @@ async def test_run_pipeline_429_exhausted(
             await client.run_pipeline(sample_input)
         assert exc_info.value.status_code == 429
         assert route.call_count == 6
+
+
+@respx.mock
+async def test_run_pipeline_daily_limit_429_does_not_retry(
+    test_settings: Settings, sample_input: PipelineInput
+) -> None:
+    msg = (
+        "Rate limit reached on tokens per day (TPD): "
+        "Limit 200000, Used 199991. Please try again in 7m55.632s."
+    )
+    route = respx.post("http://mock-creditsense.test/api/eval/run").mock(
+        return_value=Response(429, json={"error": msg})
+    )
+    async with CreditSenseHttpClient(settings=test_settings) as client:
+        with pytest.raises(SUTDailyLimitError) as exc_info:
+            await client.run_pipeline(sample_input)
+        assert exc_info.value.provider == "Groq"
+        assert exc_info.value.reset_in == "7m55.632s"
+        assert route.call_count == 1  # Must NOT retry
+
+
+@respx.mock
+async def test_run_pipeline_tpm_429_retries(
+    test_settings: Settings, sample_input: PipelineInput, mock_trace_dict: dict[str, Any]
+) -> None:
+    route = respx.post("http://mock-creditsense.test/api/eval/run").mock(
+        side_effect=[
+            Response(
+                429,
+                headers={"retry-after": "0.01"},
+                json={"error": "Rate limit reached on tokens per minute (TPM)."},
+            ),
+            Response(200, json=mock_trace_dict),
+        ]
+    )
+    async with CreditSenseHttpClient(settings=test_settings) as client:
+        trace = await client.run_pipeline(sample_input)
+        assert trace.recommendation == "APPROVE"
+        assert route.call_count == 2
+
+
+@respx.mock
+async def test_run_pipeline_cohere_quota_limit(
+    test_settings: Settings, sample_input: PipelineInput
+) -> None:
+    route = respx.post("http://mock-creditsense.test/api/eval/run").mock(
+        return_value=Response(429, json={"error": "Cohere trial key limit exceeded"})
+    )
+    async with CreditSenseHttpClient(settings=test_settings) as client:
+        with pytest.raises(SUTDailyLimitError) as exc_info:
+            await client.run_pipeline(sample_input)
+        assert exc_info.value.provider == "Cohere"
+        assert route.call_count == 1
