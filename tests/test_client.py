@@ -275,7 +275,7 @@ async def test_run_pipeline_daily_limit_429_does_not_retry(
 ) -> None:
     msg = (
         "Rate limit reached on tokens per day (TPD): "
-        "Limit 200000, Used 199991. Please try again in 7m55.632s."
+        "Limit 200000, Used 199991. Please try again in 15m30.5s."
     )
     route = respx.post("http://mock-creditsense.test/api/eval/run").mock(
         return_value=Response(429, json={"error": msg})
@@ -284,8 +284,40 @@ async def test_run_pipeline_daily_limit_429_does_not_retry(
         with pytest.raises(SUTDailyLimitError) as exc_info:
             await client.run_pipeline(sample_input)
         assert exc_info.value.provider == "Groq"
-        assert exc_info.value.reset_in == "7m55.632s"
+        assert exc_info.value.reset_in == "15m30.5s"
         assert route.call_count == 1  # Must NOT retry
+
+
+@respx.mock
+async def test_run_pipeline_short_daily_limit_429_waits_and_retries(
+    test_settings: Settings,
+    sample_input: PipelineInput,
+    mock_trace_dict: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sleep_calls: list[float] = []
+
+    async def _fake_sleep(seconds: float) -> None:
+        sleep_calls.append(seconds)
+
+    monkeypatch.setattr("creditbench.sut.client.asyncio.sleep", _fake_sleep)
+
+    msg = (
+        "Rate limit reached on tokens per day (TPD): "
+        "Limit 200000, Used 199991. Please try again in 2m20.4s."
+    )
+    route = respx.post("http://mock-creditsense.test/api/eval/run").mock(
+        side_effect=[
+            Response(429, json={"error": msg}),
+            Response(200, json=mock_trace_dict),
+        ]
+    )
+    async with CreditSenseHttpClient(settings=test_settings) as client:
+        trace = await client.run_pipeline(sample_input)
+        assert trace.recommendation == "APPROVE"
+        assert route.call_count == 2
+        assert len(sleep_calls) == 1
+        assert sleep_calls[0] == pytest.approx(140.4 + 30.0)
 
 
 @respx.mock

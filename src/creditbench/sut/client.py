@@ -29,19 +29,41 @@ from creditbench.sut.protocol import SystemUnderTest
 logger = structlog.get_logger(__name__)
 
 
+def _parse_duration_seconds(duration_str: str) -> float | None:
+    """Parse duration string like '2m20.4s' or '1h5m' into total seconds."""
+    if not duration_str or duration_str == "unknown":
+        return None
+    matches = re.findall(r"(\d+(?:\.\d+)?)\s*([hms])", duration_str.lower())
+    if not matches:
+        return None
+    total = 0.0
+    for val_str, unit in matches:
+        val = float(val_str)
+        if unit == "h":
+            total += val * 3600.0
+        elif unit == "m":
+            total += val * 60.0
+        elif unit == "s":
+            total += val
+    return total
+
+
 def _classify_quota_error(
     status_code: int, response_text: str, retry_after_seconds: float | None
-) -> SUTDailyLimitError | None:
-    """Detect daily or trial quota limits that should pause the run rather than retry."""
+) -> tuple[SUTDailyLimitError | None, float | None]:
+    """Detect daily/trial quota limits. Returns (error, reset_seconds)."""
     lower = response_text.lower()
     reset_match = re.search(
         r"try again in\s+([0-9]+(?:\.[0-9]+)?[hms][0-9a-zA-Z.]*)",
         response_text,
         re.IGNORECASE,
     )
+    reset_seconds: float | None = None
     if reset_match:
         reset_in = reset_match.group(1).rstrip(".")
+        reset_seconds = _parse_duration_seconds(reset_in)
     elif retry_after_seconds is not None:
+        reset_seconds = retry_after_seconds
         if retry_after_seconds >= 60:
             reset_in = f"{retry_after_seconds / 60:.1f}m"
         else:
@@ -50,12 +72,15 @@ def _classify_quota_error(
         reset_in = "unknown"
 
     if status_code >= 400 and ("trial key" in lower or (status_code == 429 and "cohere" in lower)):
-        return SUTDailyLimitError(
-            f"Cohere quota limit reached (status: {status_code}): {response_text}",
-            provider="Cohere",
-            reset_in=reset_in,
-            status_code=status_code,
-            response_body=response_text,
+        return (
+            SUTDailyLimitError(
+                f"Cohere quota limit reached (status: {status_code}): {response_text}",
+                provider="Cohere",
+                reset_in=reset_in,
+                status_code=status_code,
+                response_body=response_text,
+            ),
+            reset_seconds,
         )
 
     if status_code == 429:
@@ -64,15 +89,18 @@ def _classify_quota_error(
         )
         is_long_retry = retry_after_seconds is not None and retry_after_seconds > 600.0
         if is_daily_kw or is_long_retry:
-            return SUTDailyLimitError(
-                f"Groq daily limit reached (status: 429): {response_text}",
-                provider="Groq",
-                reset_in=reset_in,
-                status_code=429,
-                response_body=response_text,
+            return (
+                SUTDailyLimitError(
+                    f"Groq daily limit reached (status: 429): {response_text}",
+                    provider="Groq",
+                    reset_in=reset_in,
+                    status_code=429,
+                    response_body=response_text,
+                ),
+                reset_seconds,
             )
 
-    return None
+    return None, None
 
 
 class CreditSenseHttpClient(SystemUnderTest):
@@ -169,8 +197,25 @@ class CreditSenseHttpClient(SystemUnderTest):
                         except ValueError:
                             parsed_retry_after = None
 
-                    daily_err = _classify_quota_error(429, res.text, parsed_retry_after)
+                    daily_err, reset_seconds = _classify_quota_error(
+                        429, res.text, parsed_retry_after
+                    )
                     if daily_err is not None:
+                        if (
+                            daily_err.provider == "Groq"
+                            and reset_seconds is not None
+                            and reset_seconds <= 600.0
+                        ):
+                            wait_s = reset_seconds + 30.0
+                            logger.warning(
+                                "sut_daily_limit_short_wait",
+                                provider=daily_err.provider,
+                                reset_in=daily_err.reset_in,
+                                wait_seconds=round(wait_s, 1),
+                                endpoint=endpoint,
+                            )
+                            await asyncio.sleep(wait_s)
+                            continue
                         logger.warning(
                             "sut_daily_limit_reached",
                             provider=daily_err.provider,
@@ -210,7 +255,7 @@ class CreditSenseHttpClient(SystemUnderTest):
                     raise SUTAuthError(f"Authentication failed for {endpoint}: {res.text}")
 
                 if res.status_code >= 400:
-                    daily_err = _classify_quota_error(res.status_code, res.text, None)
+                    daily_err, _ = _classify_quota_error(res.status_code, res.text, None)
                     if daily_err is not None:
                         logger.warning(
                             "sut_daily_limit_reached",
