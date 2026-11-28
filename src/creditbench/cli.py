@@ -308,23 +308,41 @@ def run_golden(
     store = RunStore(runs_dir=settings.runs_dir)
     existing_record: RunRecord | None = None
     existing_results: list[CaseEvalResult] = []
+    partial_meta: dict[str, Any] | None = None
+    total_dataset_cases = len(golden_cases)
 
     if resume:
-        try:
-            existing_record = store.load(resume)
-            existing_results, _ = SuiteEvaluator.rescore_run(existing_record, golden_cases)
-            completed_case_ids = {r.case_id for r in existing_results}
-            original_count = len(golden_cases)
-            golden_cases = [c for c in golden_cases if c.case_id not in completed_case_ids]
-            console.print(
-                f"[bold cyan]Resuming run '{resume}': {len(completed_case_ids)}/{original_count} "
-                f"cases already completed, {len(golden_cases)} remaining.[/bold cyan]"
-            )
-        except Exception as e:
-            console.print(
-                f"[bold yellow]⚠️ Could not load existing run for resume '{resume}': "
-                f"starting fresh ({e})[/bold yellow]"
-            )
+        if store.partial_path(resume).is_file():
+            try:
+                partial_meta, existing_results, _ = store.load_partial(resume)
+                completed_case_ids = {r.case_id for r in existing_results}
+                golden_cases = [c for c in golden_cases if c.case_id not in completed_case_ids]
+                console.print(
+                    f"[bold cyan]Resuming run '{resume}' from partial log: "
+                    f"{len(completed_case_ids)}/{total_dataset_cases} "
+                    f"cases already completed, {len(golden_cases)} remaining.[/bold cyan]"
+                )
+            except Exception as e:
+                console.print(
+                    f"[bold yellow]⚠️ Could not load partial run '{resume}': "
+                    f"starting fresh ({e})[/bold yellow]"
+                )
+        else:
+            try:
+                existing_record = store.load(resume)
+                existing_results, _ = SuiteEvaluator.rescore_run(existing_record, golden_cases)
+                completed_case_ids = {r.case_id for r in existing_results}
+                golden_cases = [c for c in golden_cases if c.case_id not in completed_case_ids]
+                console.print(
+                    f"[bold cyan]Resuming run '{resume}': "
+                    f"{len(completed_case_ids)}/{total_dataset_cases} "
+                    f"cases already completed, {len(golden_cases)} remaining.[/bold cyan]"
+                )
+            except Exception as e:
+                console.print(
+                    f"[bold yellow]⚠️ Could not load existing run for resume '{resume}': "
+                    f"starting fresh ({e})[/bold yellow]"
+                )
 
     total_eval_cases = len(golden_cases)
     multiplier = 1 if no_override else 2
@@ -358,31 +376,64 @@ def run_golden(
             console.print("[bold green]✓ SUT reachable. Starting benchmark run...[/bold green]")
 
             # Fetch CreditSense version & config fingerprint once at the start
-            await client.fetch_sut_metadata()
+            sut_sha, sut_fp = await client.fetch_sut_metadata()
+
+            if resume:
+                if partial_meta is not None:
+                    prev_sha = str(partial_meta.get("creditsenseGitSha") or "")
+                    prev_fp = str(partial_meta.get("configFingerprint") or "")
+                    if (prev_sha and prev_sha != sut_sha) or (prev_fp and prev_fp != sut_fp):
+                        console.print(
+                            f"[bold red]❌ Cannot resume run '{resume}': "
+                            f"CreditSense SHA or config fingerprint changed.\n"
+                            f"  Previous: sha={prev_sha}, fp={prev_fp}\n"
+                            f"  Current:  sha={sut_sha}, fp={sut_fp}[/bold red]"
+                        )
+                        raise typer.Exit(code=1)
+                elif existing_record is not None:
+                    prev_sha = existing_record.metadata.creditsense_git_sha
+                    if prev_sha and prev_sha != "unknown" and prev_sha != sut_sha:
+                        console.print(
+                            f"[bold red]❌ Cannot resume run '{resume}': "
+                            f"CreditSense git SHA changed ({prev_sha} != {sut_sha}).[/bold red]"
+                        )
+                        raise typer.Exit(code=1)
+            if not store.partial_path(effective_run_id).is_file():
+                store.init_partial(
+                    effective_run_id,
+                    creditsense_git_sha=sut_sha,
+                    config_fingerprint=sut_fp,
+                )
 
             # 2. Run evaluation
             if golden_cases:
                 evaluator = SuiteEvaluator(
                     sut=client, cases=golden_cases, eval_with_override=not no_override
                 )
-                new_results, _ = await evaluator.run_suite()
-                results = existing_results + new_results
-                all_errors = (
-                    existing_record.errors if existing_record else []
-                ) + evaluator.errors
+                new_results, _ = await evaluator.run_suite(
+                    on_case_complete=lambda r: store.append_partial_case(effective_run_id, r),
+                    on_case_error=lambda e: store.append_partial_error(effective_run_id, e),
+                )
+                merged_by_id: dict[str, CaseEvalResult] = {
+                    r.case_id: r for r in existing_results
+                }
+                for r in new_results:
+                    merged_by_id[r.case_id] = r
+                results = list(merged_by_id.values())
+                all_errors = list(evaluator.errors)
                 summary = evaluator.aggregate_metrics(results, errors=all_errors)
             else:
                 results = existing_results
-                all_errors = existing_record.errors if existing_record else []
+                all_errors = []
                 evaluator = SuiteEvaluator(sut=client, cases=[])
                 summary = evaluator.aggregate_metrics(results, errors=all_errors)
 
             # 3. Create run record
-            creditsense_sha = await client.get_sut_git_sha()
+            creditsense_sha = sut_sha
             config_fp = (
                 results[0].e2e_trace.config_fingerprint
                 if (results and results[0].e2e_trace)
-                else ""
+                else sut_fp
             )
 
             num_errored = len(all_errors)
@@ -398,7 +449,7 @@ def run_golden(
                 random_seed=42,
                 total_cases=total_cases_count,
                 passed_cases=passed_cases,
-                failed_cases=total_eval_cases - passed_cases,
+                failed_cases=len(results) - passed_cases,
                 errored_cases=num_errored,
             )
 
@@ -420,15 +471,15 @@ def run_golden(
             record = RunRecord(
                 metadata=metadata,
                 traces=[r.e2e_trace for r in results],
-                errors=evaluator.errors,
+                errors=all_errors,
                 summary=summary,
                 case_results=[r.model_dump(by_alias=True, mode="json") for r in results],
                 unmapped_chunks=unmapped_chunks,
             )
             report_html = generate_html_report(record)
 
-            store = RunStore(runs_dir=settings.runs_dir)
             saved_path = store.save(record, report_markdown=report_md, report_html=report_html)
+            store.delete_partial(effective_run_id)
 
             # 5. Display Rich Summary Table
             dec = summary.get("decision", {})

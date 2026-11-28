@@ -8,6 +8,7 @@ attributes errors, and aggregates dataset-level statistics with bootstrap confid
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
 from typing import Any
 
 import structlog
@@ -162,7 +163,10 @@ class SuiteEvaluator:
         )
 
     async def run_suite(
-        self, limit: int | None = None
+        self,
+        limit: int | None = None,
+        on_case_complete: Callable[[CaseEvalResult], None] | None = None,
+        on_case_error: Callable[[dict[str, Any]], None] | None = None,
     ) -> tuple[list[CaseEvalResult], dict[str, Any]]:
         """Run the evaluation suite over all target cases and compute aggregate metrics."""
         target_cases = (
@@ -180,6 +184,8 @@ class SuiteEvaluator:
             try:
                 res = await self.evaluate_single_case(case)
                 results.append(res)
+                if on_case_complete is not None:
+                    on_case_complete(res)
             except Exception as exc:
                 logger.error(
                     "case_evaluation_failed",
@@ -187,13 +193,14 @@ class SuiteEvaluator:
                     error_type=type(exc).__name__,
                     error_message=str(exc),
                 )
-                self.errors.append(
-                    {
-                        "case_id": case.case_id,
-                        "error_type": type(exc).__name__,
-                        "message": str(exc),
-                    }
-                )
+                err_dict = {
+                    "case_id": case.case_id,
+                    "error_type": type(exc).__name__,
+                    "message": str(exc),
+                }
+                self.errors.append(err_dict)
+                if on_case_error is not None:
+                    on_case_error(err_dict)
 
         summary = self.aggregate_metrics(results, errors=self.errors)
         return results, summary

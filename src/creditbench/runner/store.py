@@ -3,12 +3,13 @@
 import json
 import subprocess
 from pathlib import Path
+from typing import Any
 
 import structlog
 
 from creditbench.config import get_settings
 from creditbench.exceptions import RunStoreError
-from creditbench.models import RunRecord
+from creditbench.models import CaseEvalResult, RunRecord
 
 logger = structlog.get_logger(__name__)
 
@@ -110,3 +111,86 @@ class RunStore:
         if not self.runs_dir.exists():
             return []
         return sorted([p.stem for p in self.runs_dir.glob("*.json")])
+
+    def partial_path(self, run_id: str) -> Path:
+        """Return path to the incremental .partial.jsonl file for a run."""
+        return self.runs_dir / f"{run_id}.partial.jsonl"
+
+    def init_partial(
+        self,
+        run_id: str,
+        creditsense_git_sha: str,
+        config_fingerprint: str,
+    ) -> Path:
+        """Initialize a .partial.jsonl file with run metadata header."""
+        self.runs_dir.mkdir(parents=True, exist_ok=True)
+        path = self.partial_path(run_id)
+        header = {
+            "type": "metadata",
+            "runId": run_id,
+            "creditsenseGitSha": creditsense_git_sha,
+            "configFingerprint": config_fingerprint,
+        }
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(json.dumps(header) + "\n")
+            f.flush()
+        return path
+
+    def append_partial_case(self, run_id: str, case_result: CaseEvalResult) -> None:
+        """Atomically append a single completed CaseEvalResult line to .partial.jsonl."""
+        self.runs_dir.mkdir(parents=True, exist_ok=True)
+        path = self.partial_path(run_id)
+        entry = {
+            "type": "case",
+            "caseResult": case_result.model_dump(by_alias=True, mode="json"),
+        }
+        with open(path, "a", encoding="utf-8") as f:
+            f.write(json.dumps(entry) + "\n")
+            f.flush()
+
+    def append_partial_error(self, run_id: str, error: dict[str, Any]) -> None:
+        """Atomically append a single errored case line to .partial.jsonl."""
+        self.runs_dir.mkdir(parents=True, exist_ok=True)
+        path = self.partial_path(run_id)
+        entry = {
+            "type": "error",
+            "error": error,
+        }
+        with open(path, "a", encoding="utf-8") as f:
+            f.write(json.dumps(entry) + "\n")
+            f.flush()
+
+    def load_partial(
+        self, run_id: str
+    ) -> tuple[dict[str, Any] | None, list[CaseEvalResult], list[dict[str, Any]]]:
+        """Load metadata, completed cases, and errors from .partial.jsonl."""
+        path = self.partial_path(run_id)
+        if not path.is_file():
+            raise RunStoreError(f"Partial run file not found: '{path}'")
+
+        meta: dict[str, Any] | None = None
+        results_by_id: dict[str, CaseEvalResult] = {}
+        errors: list[dict[str, Any]] = []
+
+        with open(path, encoding="utf-8") as f:
+            for line in f:
+                stripped = line.strip()
+                if not stripped:
+                    continue
+                obj = json.loads(stripped)
+                entry_type = obj.get("type")
+                if entry_type == "metadata":
+                    meta = obj
+                elif entry_type == "case":
+                    cr = CaseEvalResult.model_validate(obj["caseResult"])
+                    results_by_id[cr.case_id] = cr
+                elif entry_type == "error":
+                    errors.append(obj["error"])
+
+        return meta, list(results_by_id.values()), errors
+
+    def delete_partial(self, run_id: str) -> None:
+        """Remove .partial.jsonl upon normal run completion."""
+        path = self.partial_path(run_id)
+        if path.exists():
+            path.unlink()
