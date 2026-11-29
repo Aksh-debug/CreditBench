@@ -17,7 +17,7 @@ from creditbench import __version__
 from creditbench.config import get_settings
 from creditbench.datasets.loader import load_golden_dataset
 from creditbench.datasets.sampling import stratified_sample
-from creditbench.exceptions import SUTDailyLimitError
+from creditbench.exceptions import SUTDailyLimitError, SUTUnreachableCircuitError
 from creditbench.gates import evaluate_gates
 from creditbench.judge.calibration import (
     evaluate_split_calibration,
@@ -381,6 +381,7 @@ def run_golden(
 
             # Fetch CreditSense version & config fingerprint once at the start
             sut_sha, sut_fp = await client.fetch_sut_metadata()
+            await client.wake_database()
 
             if resume:
                 if partial_meta is not None:
@@ -485,6 +486,31 @@ def run_golden(
                         on_case_complete=_on_case_complete,
                         on_case_error=_on_case_error,
                     )
+                except SUTUnreachableCircuitError as exc:
+                    total_done = len(existing_results) + completed_in_session
+                    console.print(
+                        "\n[bold red]⚠️  CREDITSENSE UNREACHABLE — RUN PAUSED[/bold red]\n"
+                        f"Run: {effective_run_id}   Completed: {total_done}/{total_dataset_cases}\n"
+                        f"Reason: {exc.last_error}\n"
+                        f"Resume with: .venv/bin/creditbench run golden "
+                        f"--resume {effective_run_id} --yes"
+                    )
+                    sys.stdout.write("\a")
+                    sys.stdout.flush()
+                    if sys.platform == "darwin":
+                        msg = (
+                            "Run paused: CreditSense unreachable. "
+                            f"{total_done}/{total_dataset_cases} done."
+                        )
+                        subprocess.run(
+                            [
+                                "osascript",
+                                "-e",
+                                f'display notification "{msg}" with title "CreditBench"',
+                            ],
+                            check=False,
+                        )
+                    raise typer.Exit(code=75) from exc
                 except SUTDailyLimitError as exc:
                     total_done = len(existing_results) + completed_in_session
                     provider_upper = exc.provider.upper()

@@ -14,7 +14,13 @@ from typing import Any
 import structlog
 
 from creditbench.datasets.sampling import stratified_sample
-from creditbench.exceptions import SUTDailyLimitError
+from creditbench.exceptions import (
+    SUTConnectionError,
+    SUTDailyLimitError,
+    SUTResponseError,
+    SUTTimeoutError,
+    SUTUnreachableCircuitError,
+)
 from creditbench.metrics.arithmetic import parse_reasoning_arithmetic
 from creditbench.metrics.attribution import attribute_error
 from creditbench.metrics.citation import evaluate_citations
@@ -51,6 +57,19 @@ def _percentile(values: list[float] | list[int], p: float) -> float:
     d0 = sorted_vals[int(f)] * (c - k)
     d1 = sorted_vals[int(c)] * (k - f)
     return float(d0 + d1)
+
+
+def _is_infra_error(exc: Exception) -> bool:
+    """Return True if exception is a connection, timeout, retry-exhaustion, or DB error."""
+    if isinstance(exc, (SUTConnectionError, SUTTimeoutError)):
+        return True
+    msg_lower = str(exc).lower()
+    if "max retries exhausted" in msg_lower:
+        return True
+    if isinstance(exc, SUTResponseError) and exc.status_code == 500:
+        body_lower = exc.response_body.lower()
+        return "can't reach database server" in body_lower or "prisma" in body_lower
+    return False
 
 
 class SuiteEvaluator:
@@ -178,12 +197,14 @@ class SuiteEvaluator:
 
         total_target = len(target_cases)
         logger.info("starting_golden_eval_suite", cases_count=total_target)
+        consecutive_infra_errors = 0
 
         for i, case in enumerate(target_cases, 1):
             if i % 10 == 0 or i == total_target:
                 logger.info("evaluating_case_progress", current=i, total=total_target)
             try:
                 res = await self.evaluate_single_case(case)
+                consecutive_infra_errors = 0
                 results.append(res)
                 if on_case_complete is not None:
                     on_case_complete(res)
@@ -204,6 +225,15 @@ class SuiteEvaluator:
                 self.errors.append(err_dict)
                 if on_case_error is not None:
                     on_case_error(err_dict)
+                if _is_infra_error(exc):
+                    consecutive_infra_errors += 1
+                    if consecutive_infra_errors >= 3:
+                        raise SUTUnreachableCircuitError(
+                            f"3 consecutive cases failed with infrastructure errors (last: {exc})",
+                            last_error=str(exc),
+                        ) from exc
+                else:
+                    consecutive_infra_errors = 0
 
         summary = self.aggregate_metrics(results, errors=self.errors)
         return results, summary

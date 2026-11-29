@@ -53,6 +53,14 @@ class SUTDailyLimitError(SUTError):
         self.response_body = response_body
 
 
+class SUTUnreachableCircuitError(SUTError):
+    """Raised when consecutive cases fail due to infrastructure/DB reachability errors."""
+
+    def __init__(self, message: str, last_error: str = "") -> None:
+        super().__init__(message)
+        self.last_error = last_error
+
+
 class ConfigurationError(CreditBenchError):
     """Raised when an invalid or missing configuration is encountered."""
 

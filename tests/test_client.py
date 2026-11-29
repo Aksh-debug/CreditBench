@@ -306,6 +306,9 @@ async def test_run_pipeline_short_daily_limit_429_waits_and_retries(
         "Rate limit reached on tokens per day (TPD): "
         "Limit 200000, Used 199991. Please try again in 2m20.4s."
     )
+    respx.get("http://mock-creditsense.test/api/eval/policy").mock(
+        return_value=Response(200, json={"chunks": [], "gitSha": "sha-1"})
+    )
     route = respx.post("http://mock-creditsense.test/api/eval/run").mock(
         side_effect=[
             Response(429, json={"error": msg}),
@@ -352,3 +355,87 @@ async def test_run_pipeline_cohere_quota_limit(
             await client.run_pipeline(sample_input)
         assert exc_info.value.provider == "Cohere"
         assert route.call_count == 1
+
+
+@respx.mock
+async def test_wake_database_retries_until_200(
+    test_settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sleep_calls: list[float] = []
+
+    async def _fake_sleep(seconds: float) -> None:
+        sleep_calls.append(seconds)
+
+    monkeypatch.setattr("creditbench.sut.client.asyncio.sleep", _fake_sleep)
+
+    policy_route = respx.get("http://mock-creditsense.test/api/eval/policy").mock(
+        side_effect=[
+            Response(500, json={"error": "DB sleeping"}),
+            Response(500, json={"error": "DB waking"}),
+            Response(200, json={"chunks": [], "gitSha": "sha-1"}),
+        ]
+    )
+    async with CreditSenseHttpClient(settings=test_settings) as client:
+        ok = await client.wake_database()
+        assert ok is True
+        assert policy_route.call_count == 3
+        assert sleep_calls == [10.0, 10.0]
+
+
+@respx.mock
+async def test_run_pipeline_db_500_retries_without_counting_against_groq(
+    test_settings: Settings,
+    sample_input: PipelineInput,
+    mock_trace_dict: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sleep_calls: list[float] = []
+
+    async def _fake_sleep(seconds: float) -> None:
+        sleep_calls.append(seconds)
+
+    monkeypatch.setattr("creditbench.sut.client.asyncio.sleep", _fake_sleep)
+
+    db_err_body = {
+        "error": "Invalid `prisma.$queryRawUnsafe()` invocation: Can't reach database server"
+    }
+    route = respx.post("http://mock-creditsense.test/api/eval/run").mock(
+        side_effect=[
+            Response(500, json=db_err_body),
+            Response(500, json=db_err_body),
+            Response(200, json=mock_trace_dict),
+        ]
+    )
+    async with CreditSenseHttpClient(settings=test_settings) as client:
+        trace = await client.run_pipeline(sample_input)
+        assert trace.recommendation == "APPROVE"
+        assert route.call_count == 3
+        assert sleep_calls == [15.0, 15.0]
+
+
+@respx.mock
+async def test_run_pipeline_wakes_db_after_long_wait(
+    test_settings: Settings,
+    sample_input: PipelineInput,
+    mock_trace_dict: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def _fake_sleep(seconds: float) -> None:
+        pass
+
+    monkeypatch.setattr("creditbench.sut.client.asyncio.sleep", _fake_sleep)
+
+    policy_route = respx.get("http://mock-creditsense.test/api/eval/policy").mock(
+        return_value=Response(200, json={"chunks": [], "gitSha": "sha-1"})
+    )
+    run_route = respx.post("http://mock-creditsense.test/api/eval/run").mock(
+        side_effect=[
+            Response(429, json={"error": "TPD reached. Please try again in 2m20s."}),
+            Response(200, json=mock_trace_dict),
+        ]
+    )
+    async with CreditSenseHttpClient(settings=test_settings) as client:
+        trace = await client.run_pipeline(sample_input)
+        assert trace.recommendation == "APPROVE"
+        assert run_route.call_count == 2
+        assert policy_route.call_count == 1

@@ -706,6 +706,127 @@ def test_cli_run_golden_prints_progress_lines(tmp_path: Path) -> None:
         assert "[3/3]" in out
 
 
+def test_cli_run_golden_circuit_breaker_exits_75(tmp_path: Path) -> None:
+    from creditbench.config import Settings
+    from creditbench.exceptions import SUTConnectionError, SUTResponseError
+    from creditbench.runner.store import RunStore
+
+    runs_dir = tmp_path / "runs"
+    store = RunStore(runs_dir=runs_dir)
+
+    mock_trace = PipelineTrace(
+        application=ApplicationData(
+            applicant_name="Varun Deshmukh",
+            amount_requested=300000,
+            tenure_months=36,
+            purpose="Renovation",
+        ),
+        extracted=ExtractedData(
+            monthly_income=80000,
+            monthly_obligations=10000,
+            average_bank_balance=50000,
+            bounced_payments=0,
+            employment_type="SALARIED",
+            credit_score=750,
+        ),
+        retrieval_query="Personal loan query",
+        retrieved_chunks=[],
+        reasoning="Income ₹80,000. Proposed EMI of ₹10,326.",
+        recommendation=Recommendation.APPROVE,
+        confidence=90,
+        findings=[],
+        cited_policy_ids=[],
+        model_used="openai/gpt-oss-120b",
+        latencies=StepLatencies(
+            extraction_ms=100,
+            retrieval_ms=50,
+            assessment_ms=150,
+            total_ms=300,
+        ),
+        config_fingerprint="test-fp",
+    )
+
+    call_count = 0
+
+    async def _run_then_infra_fail(*args: object, **kwargs: object) -> PipelineTrace:
+        nonlocal call_count
+        call_count += 1
+        # Case 1 succeeds (calls 1, 2); Cases 2, 3, 4 fail with infra errors (calls 3, 4, 5)
+        if call_count <= 2:
+            return mock_trace
+        if call_count == 3:
+            raise SUTConnectionError("connection refused")
+        if call_count == 4:
+            raise SUTResponseError(
+                "DB error", status_code=500, response_body="Can't reach database server"
+            )
+        raise SUTConnectionError("connection refused")
+
+    with (
+        patch("creditbench.cli.CreditSenseHttpClient.ping", new_callable=AsyncMock) as mock_ping,
+        patch(
+            "creditbench.cli.CreditSenseHttpClient.fetch_sut_metadata",
+            new_callable=AsyncMock,
+            return_value=("sha-1", "fp-1"),
+        ),
+        patch(
+            "creditbench.cli.CreditSenseHttpClient.wake_database",
+            new_callable=AsyncMock,
+            return_value=True,
+        ),
+        patch(
+            "creditbench.cli.CreditSenseHttpClient.run_pipeline",
+            side_effect=_run_then_infra_fail,
+        ),
+        patch("creditbench.cli.subprocess.run"),
+        patch("creditbench.cli.get_settings") as mock_settings,
+    ):
+        mock_ping.return_value = True
+        mock_settings.return_value = Settings(runs_dir=runs_dir)
+
+        res = runner.invoke(
+            app,
+            ["run", "golden", "--cases", "5", "--yes", "--run-id", "cb-test"],
+        )
+        assert res.exit_code == 75
+        assert "CREDITSENSE UNREACHABLE — RUN PAUSED" in res.output
+        assert "Completed: 1/5" in res.output
+
+        meta, partial_results, partial_errors = store.load_partial("cb-test")
+        assert meta is not None
+        assert len(partial_results) == 1
+        assert len(partial_errors) == 3
+
+    # Verify non-infra errors (e.g. 400 schema/model errors) do NOT trigger circuit breaker
+    with (
+        patch("creditbench.cli.CreditSenseHttpClient.ping", new_callable=AsyncMock) as mock_ping,
+        patch(
+            "creditbench.cli.CreditSenseHttpClient.fetch_sut_metadata",
+            new_callable=AsyncMock,
+            return_value=("sha-1", "fp-1"),
+        ),
+        patch(
+            "creditbench.cli.CreditSenseHttpClient.wake_database",
+            new_callable=AsyncMock,
+            return_value=True,
+        ),
+        patch(
+            "creditbench.cli.CreditSenseHttpClient.run_pipeline",
+            side_effect=SUTResponseError("Invalid tool call schema", status_code=400),
+        ),
+        patch("creditbench.cli.get_settings") as mock_settings,
+    ):
+        mock_ping.return_value = True
+        mock_settings.return_value = Settings(runs_dir=runs_dir)
+
+        res2 = runner.invoke(
+            app,
+            ["run", "golden", "--cases", "4", "--yes", "--run-id", "schema-err-test"],
+        )
+        assert res2.exit_code == 0
+        assert "CREDITSENSE UNREACHABLE" not in res2.output
+
+
 def test_cli_suite_fairness_missing_consistency_run() -> None:
     result = runner.invoke(app, ["suite", "fairness"])
     assert result.exit_code == 1

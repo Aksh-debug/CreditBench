@@ -109,6 +109,14 @@ def _classify_quota_error(
     return None, None
 
 
+def _is_db_connection_error(status_code: int, response_text: str) -> bool:
+    """Return True if HTTP 500 indicates a Neon/Prisma database connection failure."""
+    if status_code != 500:
+        return False
+    lower = response_text.lower()
+    return "can't reach database server" in lower or "prisma" in lower
+
+
 class CreditSenseHttpClient(SystemUnderTest):
     """Resilient HTTP client for CreditSense with caching, retries, and concurrency limits."""
 
@@ -183,10 +191,17 @@ class CreditSenseHttpClient(SystemUnderTest):
                 return {**cached, "fromCache": True}
 
         max_attempts = 6
+        max_db_retries = 4
+        groq_attempt = 0
+        db_retries = 0
         async with self._semaphore:
-            for attempt in range(1, max_attempts + 1):
+            while True:
                 try:
-                    logger.debug("sut_request_send", endpoint=endpoint, attempt=attempt)
+                    logger.debug(
+                        "sut_request_send",
+                        endpoint=endpoint,
+                        attempt=groq_attempt + 1,
+                    )
                     res = await self._client.post(endpoint, json=payload)
                 except httpx.TimeoutException as e:
                     logger.warning("sut_timeout", endpoint=endpoint, error=str(e))
@@ -196,6 +211,7 @@ class CreditSenseHttpClient(SystemUnderTest):
                     raise SUTConnectionError(f"Failed to connect to SUT at {endpoint}") from e
 
                 if res.status_code == 429:
+                    groq_attempt += 1
                     retry_after_str = res.headers.get("retry-after")
                     parsed_retry_after: float | None = None
                     if retry_after_str:
@@ -213,6 +229,8 @@ class CreditSenseHttpClient(SystemUnderTest):
                             and reset_seconds is not None
                             and reset_seconds <= 600.0
                         ):
+                            if groq_attempt >= max_attempts:
+                                raise SUTError(f"Max retries exhausted for {endpoint}")
                             wait_s = reset_seconds + 30.0
                             logger.warning(
                                 "sut_daily_limit_short_wait",
@@ -224,6 +242,8 @@ class CreditSenseHttpClient(SystemUnderTest):
                             if self.on_rate_limit_wait is not None:
                                 self.on_rate_limit_wait(daily_err.provider, wait_s)
                             await asyncio.sleep(wait_s)
+                            if wait_s > 120.0:
+                                await self.wake_database()
                             continue
                         logger.warning(
                             "sut_daily_limit_reached",
@@ -233,11 +253,11 @@ class CreditSenseHttpClient(SystemUnderTest):
                         )
                         raise daily_err
 
-                    if attempt >= max_attempts:
+                    if groq_attempt >= max_attempts:
                         logger.error(
                             "sut_rate_limit_exhausted",
                             endpoint=endpoint,
-                            attempts=attempt,
+                            attempts=groq_attempt,
                         )
                         raise SUTResponseError(
                             f"SUT rate limit exceeded for {endpoint}",
@@ -248,20 +268,40 @@ class CreditSenseHttpClient(SystemUnderTest):
                     wait_seconds = (
                         parsed_retry_after
                         if parsed_retry_after is not None
-                        else min(1.0 * (2.0 ** (attempt - 1)), 60.0)
+                        else min(1.0 * (2.0 ** (groq_attempt - 1)), 60.0)
                     )
 
                     logger.warning(
                         "sut_rate_limited",
                         endpoint=endpoint,
-                        attempt=attempt,
+                        attempt=groq_attempt,
                         wait_seconds=wait_seconds,
                     )
                     await asyncio.sleep(wait_seconds)
+                    if wait_seconds > 120.0:
+                        await self.wake_database()
                     continue
 
                 if res.status_code in (401, 403):
                     raise SUTAuthError(f"Authentication failed for {endpoint}: {res.text}")
+
+                if _is_db_connection_error(res.status_code, res.text):
+                    if db_retries < max_db_retries:
+                        db_retries += 1
+                        logger.warning(
+                            "sut_db_connection_retry",
+                            endpoint=endpoint,
+                            db_retry=db_retries,
+                            max_db_retries=max_db_retries,
+                            wait_seconds=15.0,
+                        )
+                        await asyncio.sleep(15.0)
+                        continue
+                    raise SUTResponseError(
+                        f"SUT error response for {endpoint}",
+                        status_code=res.status_code,
+                        response_body=res.text,
+                    )
 
                 if res.status_code >= 400:
                     daily_err, _ = _classify_quota_error(res.status_code, res.text, None)
@@ -283,8 +323,6 @@ class CreditSenseHttpClient(SystemUnderTest):
                 if use_cache:
                     self._write_cache(cache_path, data)
                 return {**data, "fromCache": False}
-
-        raise SUTError(f"Max retries exhausted for {endpoint}")
 
     async def run_pipeline(
         self, input_data: PipelineInput, use_cache: bool = True
@@ -349,6 +387,22 @@ class CreditSenseHttpClient(SystemUnderTest):
             return self._sut_git_sha
         sha, _ = await self.fetch_sut_metadata()
         return sha
+
+    async def wake_database(
+        self, max_attempts: int = 5, interval_seconds: float = 10.0
+    ) -> bool:
+        """Wake Neon/Prisma DB via GET /api/eval/policy up to 5 times, 10s apart."""
+        for attempt in range(1, max_attempts + 1):
+            try:
+                res = await self._client.get("/api/eval/policy")
+                if res.status_code == 200:
+                    return True
+            except Exception as e:
+                logger.debug("wake_database_attempt_failed", attempt=attempt, error=str(e))
+            if attempt < max_attempts:
+                await asyncio.sleep(interval_seconds)
+        logger.warning("wake_database_failed", max_attempts=max_attempts)
+        return False
 
     async def ping(self) -> bool:
         """Ping the SUT to verify readiness."""
