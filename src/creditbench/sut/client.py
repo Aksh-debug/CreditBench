@@ -4,6 +4,7 @@ import asyncio
 import hashlib
 import json
 import re
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -30,10 +31,15 @@ logger = structlog.get_logger(__name__)
 
 
 def _parse_duration_seconds(duration_str: str) -> float | None:
-    """Parse duration string like '2m20.4s' or '1h5m' into total seconds."""
+    """Parse duration string like '2m20.4s', '1h5m', or '432ms' into total seconds."""
     if not duration_str or duration_str == "unknown":
         return None
-    matches = re.findall(r"(\d+(?:\.\d+)?)\s*([hms])", duration_str.lower())
+    s = duration_str.lower()
+    if s.endswith("ms") and not re.search(r"[hms].*ms", s):
+        ms_match = re.fullmatch(r"(\d+(?:\.\d+)?)ms", s.strip())
+        if ms_match:
+            return float(ms_match.group(1)) / 1000.0
+    matches = re.findall(r"(\d+(?:\.\d+)?)\s*([hms])", s)
     if not matches:
         return None
     total = 0.0
@@ -122,6 +128,7 @@ class CreditSenseHttpClient(SystemUnderTest):
         self._sut_git_sha: str = ""
         self._sut_config_fingerprint: str = ""
         self._metadata_fetched: bool = False
+        self.on_rate_limit_wait: Callable[[str, float], None] | None = None
 
     async def close(self) -> None:
         """Close the underlying HTTP client if created internally."""
@@ -214,6 +221,8 @@ class CreditSenseHttpClient(SystemUnderTest):
                                 wait_seconds=round(wait_s, 1),
                                 endpoint=endpoint,
                             )
+                            if self.on_rate_limit_wait is not None:
+                                self.on_rate_limit_wait(daily_err.provider, wait_s)
                             await asyncio.sleep(wait_s)
                             continue
                         logger.warning(

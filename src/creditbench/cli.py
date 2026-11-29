@@ -3,6 +3,7 @@
 import asyncio
 import subprocess
 import sys
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -414,16 +415,75 @@ def run_golden(
                     sut=client, cases=golden_cases, eval_with_override=not no_override
                 )
                 completed_in_session = 0
+                processed_in_session = 0
+                already_completed = len(existing_results)
+                session_start = time.monotonic()
+                last_case_end = session_start
+
+                def _fmt_elapsed(secs: float) -> str:
+                    total_s = max(0, int(round(secs)))
+                    if total_s < 60:
+                        return f"{total_s}s"
+                    mins, _ = divmod(total_s, 60)
+                    if mins < 60:
+                        return f"{mins}m"
+                    hrs, rem_m = divmod(mins, 60)
+                    return f"{hrs}h{rem_m}m" if rem_m else f"{hrs}h"
+
+                def _fmt_wait(secs: float) -> str:
+                    total_s = max(0, int(round(secs)))
+                    if total_s < 60:
+                        return f"{total_s}s"
+                    mins, rem_s = divmod(total_s, 60)
+                    return f"{mins}m{rem_s}s" if rem_s else f"{mins}m"
 
                 def _on_case_complete(r: CaseEvalResult) -> None:
-                    nonlocal completed_in_session
+                    nonlocal completed_in_session, processed_in_session, last_case_end
                     store.append_partial_case(effective_run_id, r)
                     completed_in_session += 1
+                    processed_in_session += 1
+                    now = time.monotonic()
+                    case_secs = now - last_case_end
+                    last_case_end = now
+                    elapsed_secs = now - session_start
+                    idx = already_completed + processed_in_session
+                    avg_secs = elapsed_secs / processed_in_session
+                    remaining = max(0, total_dataset_cases - idx)
+                    eta_secs = avg_secs * remaining
+                    console.print(
+                        f"[{idx}/{total_dataset_cases}] {r.case_id}  done   "
+                        f"{case_secs:.1f}s   elapsed {_fmt_elapsed(elapsed_secs)}  "
+                        f"ETA ~{_fmt_elapsed(eta_secs)}",
+                        markup=False,
+                    )
+
+                def _on_case_error(e: dict[str, Any]) -> None:
+                    nonlocal processed_in_session, last_case_end
+                    store.append_partial_error(effective_run_id, e)
+                    processed_in_session += 1
+                    last_case_end = time.monotonic()
+                    idx = already_completed + processed_in_session
+                    cid = str(e.get("case_id", "unknown"))
+                    err_type = str(e.get("error_type", "Error"))
+                    console.print(
+                        f"[{idx}/{total_dataset_cases}] {cid}  error  ({err_type})",
+                        markup=False,
+                    )
+
+                def _on_rate_limit_wait(provider: str, wait_s: float) -> None:
+                    next_idx = already_completed + processed_in_session + 1
+                    console.print(
+                        f"[{next_idx}/{total_dataset_cases}] waiting {_fmt_wait(wait_s)} "
+                        f"for {provider} limit reset...",
+                        markup=False,
+                    )
+
+                client.on_rate_limit_wait = _on_rate_limit_wait
 
                 try:
                     new_results, _ = await evaluator.run_suite(
                         on_case_complete=_on_case_complete,
-                        on_case_error=lambda e: store.append_partial_error(effective_run_id, e),
+                        on_case_error=_on_case_error,
                     )
                 except SUTDailyLimitError as exc:
                     total_done = len(existing_results) + completed_in_session

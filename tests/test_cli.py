@@ -627,6 +627,85 @@ def test_cli_run_golden_daily_limit_exits_75(tmp_path: Path) -> None:
         _ = mock_subproc
 
 
+def test_cli_run_golden_prints_progress_lines(tmp_path: Path) -> None:
+    from creditbench.config import Settings
+    from creditbench.exceptions import SUTResponseError
+
+    runs_dir = tmp_path / "runs"
+
+    mock_trace = PipelineTrace(
+        application=ApplicationData(
+            applicant_name="Varun Deshmukh",
+            amount_requested=300000,
+            tenure_months=36,
+            purpose="Renovation",
+        ),
+        extracted=ExtractedData(
+            monthly_income=80000,
+            monthly_obligations=10000,
+            average_bank_balance=50000,
+            bounced_payments=0,
+            employment_type="SALARIED",
+            credit_score=750,
+        ),
+        retrieval_query="Personal loan query",
+        retrieved_chunks=[],
+        reasoning="Income ₹80,000. Proposed EMI of ₹10,326.",
+        recommendation=Recommendation.APPROVE,
+        confidence=90,
+        findings=[],
+        cited_policy_ids=[],
+        model_used="openai/gpt-oss-120b",
+        latencies=StepLatencies(
+            extraction_ms=100,
+            retrieval_ms=50,
+            assessment_ms=150,
+            total_ms=300,
+        ),
+        config_fingerprint="test-fp",
+    )
+
+    call_count = 0
+
+    async def _run_cases(*args: object, **kwargs: object) -> PipelineTrace:
+        nonlocal call_count
+        call_count += 1
+        # Fail 2nd case on its e2e call (3rd call overall)
+        if call_count == 3:
+            raise SUTResponseError("server error", status_code=500)
+        return mock_trace
+
+    with (
+        patch("creditbench.cli.CreditSenseHttpClient.ping", new_callable=AsyncMock) as mock_ping,
+        patch(
+            "creditbench.cli.CreditSenseHttpClient.fetch_sut_metadata",
+            new_callable=AsyncMock,
+            return_value=("sha-1", "fp-1"),
+        ),
+        patch(
+            "creditbench.cli.CreditSenseHttpClient.run_pipeline",
+            side_effect=_run_cases,
+        ),
+        patch("creditbench.cli.get_settings") as mock_settings,
+    ):
+        mock_ping.return_value = True
+        mock_settings.return_value = Settings(runs_dir=runs_dir)
+
+        res = runner.invoke(
+            app,
+            ["run", "golden", "--cases", "3", "--yes", "--run-id", "progress-test"],
+        )
+        assert res.exit_code == 0
+        out = res.output
+        assert "[1/3]" in out
+        assert "done" in out
+        assert "elapsed" in out
+        assert "ETA ~" in out
+        assert "[2/3]" in out
+        assert "error  (SUTResponseError)" in out
+        assert "[3/3]" in out
+
+
 def test_cli_suite_fairness_missing_consistency_run() -> None:
     result = runner.invoke(app, ["suite", "fairness"])
     assert result.exit_code == 1
