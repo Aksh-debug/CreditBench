@@ -16,7 +16,6 @@ from creditbench.exceptions import (
     SUTAuthError,
     SUTConnectionError,
     SUTDailyLimitError,
-    SUTError,
     SUTResponseError,
     SUTTimeoutError,
 )
@@ -194,6 +193,7 @@ class CreditSenseHttpClient(SystemUnderTest):
         max_db_retries = 4
         groq_attempt = 0
         db_retries = 0
+        daily_wait_count = 0
         async with self._semaphore:
             while True:
                 try:
@@ -228,9 +228,9 @@ class CreditSenseHttpClient(SystemUnderTest):
                             daily_err.provider == "Groq"
                             and reset_seconds is not None
                             and reset_seconds <= 600.0
+                            and daily_wait_count == 0
                         ):
-                            if groq_attempt >= max_attempts:
-                                raise SUTError(f"Max retries exhausted for {endpoint}")
+                            daily_wait_count += 1
                             wait_s = reset_seconds + 30.0
                             logger.warning(
                                 "sut_daily_limit_short_wait",
