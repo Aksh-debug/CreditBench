@@ -167,6 +167,11 @@ class RunMetadata(CamelModel):
     failed_cases: int = 0
     errored_cases: int = 0
     source_run_id: str | None = None
+    partial: bool = False
+    completed_cases: int | None = None
+    total_planned_cases: int | None = None
+    included_case_ids: list[str] = Field(default_factory=list)
+    excluded_case_ids: list[str] = Field(default_factory=list)
 
 
 class CaseCategory(StrEnum):

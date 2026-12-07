@@ -98,6 +98,32 @@ def load_golden_dataset(dataset_dir: Path) -> list[GoldenCase]:
     return cases
 
 
+def load_case_ids_file(path: Path) -> list[str]:
+    """Read ordered case IDs from a text file (ignoring blank lines and # comments)."""
+    if not path.is_file():
+        raise CreditBenchError(f"Case IDs file not found: {path}")
+    ids: list[str] = []
+    with open(path, encoding="utf-8") as f:
+        for line in f:
+            stripped = line.strip()
+            if not stripped or stripped.startswith("#"):
+                continue
+            ids.append(stripped)
+    if not ids:
+        raise CreditBenchError(f"No case IDs found in {path}")
+    return ids
+
+
+def select_cases_by_ids(golden_cases: list[GoldenCase], case_ids_file: Path) -> list[GoldenCase]:
+    """Filter and order golden_cases strictly matching the IDs in case_ids_file."""
+    ids = load_case_ids_file(case_ids_file)
+    by_id = {c.case_id: c for c in golden_cases}
+    missing = [cid for cid in ids if cid not in by_id]
+    if missing:
+        raise CreditBenchError(f"Unknown case IDs in {case_ids_file}: {missing[:5]}")
+    return [by_id[cid] for cid in ids]
+
+
 def export_review_sample(
     cases: list[GoldenCase],
     output_path: Path,
