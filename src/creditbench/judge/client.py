@@ -118,6 +118,10 @@ class GeminiJudgeClient(BaseCachedJudgeClient, JudgeClient):
 
                 if res.status_code in (401, 403):
                     raise SUTAuthError(f"Gemini API auth failed: {res.text}")
+                if res.status_code in (429, 500, 502, 503, 504):
+                    raise SUTConnectionError(
+                        f"Gemini transient error (status: {res.status_code}): {res.text}"
+                    )
                 if res.status_code >= 400:
                     raise SUTResponseError(
                         "Gemini judge error response",

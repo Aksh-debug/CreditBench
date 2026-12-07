@@ -777,7 +777,9 @@ def run_finalize(
 
 @judge_app.command("sample")
 def judge_sample(
-    run_id: str = typer.Option("v1-baseline", "--run-id", help="Stored run identifier to sample"),
+    run_id: str = typer.Option(
+        "v1-baseline", "--run-id", "--run", help="Stored run identifier to sample"
+    ),
     dataset_dir: str = typer.Option(
         "data/golden/v1", "--dataset-dir", help="Path to golden dataset"
     ),
