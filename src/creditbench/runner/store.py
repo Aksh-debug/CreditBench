@@ -9,7 +9,7 @@ import structlog
 
 from creditbench.config import get_settings
 from creditbench.exceptions import RunStoreError
-from creditbench.models import CaseEvalResult, RunRecord
+from creditbench.models import CaseEvalResult, PipelineTrace, RunRecord
 
 logger = structlog.get_logger(__name__)
 
@@ -194,3 +194,57 @@ class RunStore:
         path = self.partial_path(run_id)
         if path.exists():
             path.unlink()
+
+    def append_partial_unit(
+        self,
+        run_id: str,
+        unit_id: str,
+        data: dict[str, Any],
+        traces: list[PipelineTrace],
+    ) -> None:
+        """Atomically append a completed suite unit and its traces to .partial.jsonl."""
+        self.runs_dir.mkdir(parents=True, exist_ok=True)
+        path = self.partial_path(run_id)
+        entry = {
+            "type": "unit",
+            "unitId": unit_id,
+            "data": data,
+            "traces": [t.model_dump(by_alias=True, mode="json") for t in traces],
+        }
+        with open(path, "a", encoding="utf-8") as f:
+            f.write(json.dumps(entry) + "\n")
+            f.flush()
+
+    def load_partial_units(
+        self, run_id: str
+    ) -> tuple[
+        dict[str, Any] | None,
+        dict[str, tuple[dict[str, Any], list[PipelineTrace]]],
+        list[dict[str, Any]],
+    ]:
+        """Load metadata, completed suite units, and errors from .partial.jsonl."""
+        path = self.partial_path(run_id)
+        if not path.is_file():
+            raise RunStoreError(f"Partial run file not found: '{path}'")
+
+        meta: dict[str, Any] | None = None
+        units: dict[str, tuple[dict[str, Any], list[PipelineTrace]]] = {}
+        errors: list[dict[str, Any]] = []
+
+        with open(path, encoding="utf-8") as f:
+            for line in f:
+                stripped = line.strip()
+                if not stripped:
+                    continue
+                obj = json.loads(stripped)
+                entry_type = obj.get("type")
+                if entry_type == "metadata":
+                    meta = obj
+                elif entry_type == "unit":
+                    uid = str(obj["unitId"])
+                    traces = [PipelineTrace.model_validate(t) for t in obj.get("traces", [])]
+                    units[uid] = (obj["data"], traces)
+                elif entry_type == "error":
+                    errors.append(obj["error"])
+
+        return meta, units, errors

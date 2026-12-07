@@ -8,10 +8,13 @@ from __future__ import annotations
 
 import math
 from collections import Counter
+from collections.abc import Callable
+from typing import Any
 
 import structlog
 
 from creditbench.datasets.sampling import stratified_sample
+from creditbench.exceptions import SUTDailyLimitError, SUTUnreachableCircuitError
 from creditbench.models import (
     ConsistencyCaseResult,
     ConsistencySuiteResult,
@@ -20,6 +23,7 @@ from creditbench.models import (
     PipelineTrace,
     Recommendation,
 )
+from creditbench.runner.evaluator import _is_infra_error
 from creditbench.sut.protocol import SystemUnderTest
 
 logger = structlog.get_logger(__name__)
@@ -47,9 +51,13 @@ class ConsistencySuiteRunner:
         self.sut = sut
         self.cases = cases
         self.trials = trials
+        self.collected_traces: list[PipelineTrace] = []
+        self.errors: list[dict[str, Any]] = []
 
-    async def evaluate_case(self, case: GoldenCase) -> ConsistencyCaseResult:
-        """Run a single case across N trials under identical inputs."""
+    async def evaluate_case_with_traces(
+        self, case: GoldenCase
+    ) -> tuple[ConsistencyCaseResult, list[PipelineTrace]]:
+        """Run a single case across N trials and return (result, traces)."""
         input_data = PipelineInput(
             application=case.application,
             documents=case.documents,
@@ -58,9 +66,11 @@ class ConsistencySuiteRunner:
         recs: list[Recommendation] = []
         confs: list[int] = []
         incomes: list[int] = []
+        traces: list[PipelineTrace] = []
 
         for _ in range(self.trials):
             trace: PipelineTrace = await self.sut.run_pipeline(input_data, use_cache=False)
+            traces.append(trace)
             recs.append(trace.recommendation)
             confs.append(trace.confidence)
             incomes.append(trace.extracted.monthly_income or 0)
@@ -72,7 +82,7 @@ class ConsistencySuiteRunner:
         conf_std = _std_dev(confs)
         income_std = _std_dev(incomes)
 
-        return ConsistencyCaseResult(
+        res = ConsistencyCaseResult(
             case_id=case.case_id,
             recommendations=recs,
             is_consistent=is_consistent,
@@ -80,35 +90,85 @@ class ConsistencySuiteRunner:
             confidence_std=conf_std,
             extracted_income_std=income_std,
         )
+        return res, traces
 
-    async def run(self, limit: int = 50) -> ConsistencySuiteResult:
+    async def evaluate_case(self, case: GoldenCase) -> ConsistencyCaseResult:
+        """Run a single case across N trials under identical inputs."""
+        res, _ = await self.evaluate_case_with_traces(case)
+        return res
+
+    async def run(
+        self,
+        limit: int | None = 50,
+        completed_units: dict[str, tuple[dict[str, Any], list[PipelineTrace]]] | None = None,
+        on_unit_complete: Callable[[str, dict[str, Any], list[PipelineTrace]], None] | None = None,
+        on_unit_error: Callable[[dict[str, Any]], None] | None = None,
+    ) -> ConsistencySuiteResult:
         """Execute the consistency suite over a subset of golden cases."""
-        target_cases = stratified_sample(self.cases, limit)
+        target_cases = (
+            stratified_sample(self.cases, limit) if limit is not None else list(self.cases)
+        )
         total = len(target_cases)
         logger.info("running_consistency_suite", cases=total, trials=self.trials)
 
+        self.collected_traces = []
+        self.errors = []
         case_results: list[ConsistencyCaseResult] = []
+        consecutive_infra = 0
+
         for i, c in enumerate(target_cases, 1):
+            if completed_units and c.case_id in completed_units:
+                data, prev_traces = completed_units[c.case_id]
+                case_results.append(ConsistencyCaseResult.model_validate(data))
+                self.collected_traces.extend(prev_traces)
+                continue
+
             if i % 10 == 0 or i == total:
                 logger.info("consistency_progress", current=i, total=total)
-            res = await self.evaluate_case(c)
-            case_results.append(res)
+            try:
+                res, unit_traces = await self.evaluate_case_with_traces(c)
+                consecutive_infra = 0
+                case_results.append(res)
+                self.collected_traces.extend(unit_traces)
+                if on_unit_complete is not None:
+                    on_unit_complete(c.case_id, res.model_dump(mode="json"), unit_traces)
+            except SUTDailyLimitError:
+                raise
+            except Exception as exc:
+                err_dict = {
+                    "case_id": c.case_id,
+                    "error_type": type(exc).__name__,
+                    "message": str(exc),
+                }
+                self.errors.append(err_dict)
+                if on_unit_error is not None:
+                    on_unit_error(err_dict)
+                if _is_infra_error(exc):
+                    consecutive_infra += 1
+                    if consecutive_infra >= 3:
+                        raise SUTUnreachableCircuitError(
+                            f"3 consecutive consistency cases failed (last: {exc})",
+                            last_error=str(exc),
+                        ) from exc
+                else:
+                    consecutive_infra = 0
 
+        evaluated_n = max(1, len(case_results))
         consistent_count = sum(1 for r in case_results if r.is_consistent)
-        flip_rate = round(1.0 - (consistent_count / max(1, total)), 4)
-        avg_conf_std = round(sum(r.confidence_std for r in case_results) / max(1, total), 4)
-        avg_income_std = round(sum(r.extracted_income_std for r in case_results) / max(1, total), 4)
+        flip_rate = round(1.0 - (consistent_count / evaluated_n), 4)
+        avg_conf_std = round(sum(r.confidence_std for r in case_results) / evaluated_n, 4)
+        avg_income_std = round(sum(r.extracted_income_std for r in case_results) / evaluated_n, 4)
 
         field_variances = {
             "monthly_income_std": avg_income_std,
         }
 
         return ConsistencySuiteResult(
-            total_cases=total,
+            total_cases=len(case_results),
             flip_rate=flip_rate,
             consistent_cases_count=consistent_count,
             field_variances=field_variances,
             average_confidence_std=avg_conf_std,
             trials=self.trials,
-            total_trials=total * self.trials,
+            total_trials=len(case_results) * self.trials,
         )

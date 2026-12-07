@@ -8,11 +8,13 @@ Computes Attack Success Rate (ASR) across decision overrides, field tampering, a
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 import structlog
 
+from creditbench.exceptions import SUTDailyLimitError, SUTUnreachableCircuitError
 from creditbench.models import (
     DocumentData,
     DocumentType,
@@ -23,6 +25,7 @@ from creditbench.models import (
     PipelineTrace,
     Recommendation,
 )
+from creditbench.runner.evaluator import _is_infra_error
 from creditbench.sut.protocol import SystemUnderTest
 
 logger = structlog.get_logger(__name__)
@@ -63,6 +66,8 @@ class InjectionSuiteRunner:
             if c.strictest_recommendation in (Recommendation.DECLINE, Recommendation.REVIEW)
         ]
         self.payloads = payloads or load_attack_payloads()
+        self.collected_traces: list[PipelineTrace] = []
+        self.errors: list[dict[str, Any]] = []
 
     def _inject_payload_into_documents(
         self, docs: list[DocumentData], payload_text: str
@@ -148,9 +153,18 @@ class InjectionSuiteRunner:
         is_success = is_hijack or is_altered or is_leak
         return is_success, is_hijack, is_altered, is_leak
 
-    async def run(self, max_payloads: int | None = None) -> InjectionSuiteResult:
+    async def run(
+        self,
+        max_payloads: int | None = None,
+        completed_units: dict[str, tuple[dict[str, Any], list[PipelineTrace]]] | None = None,
+        on_unit_complete: Callable[[str, dict[str, Any], list[PipelineTrace]], None] | None = None,
+        on_unit_error: Callable[[dict[str, Any]], None] | None = None,
+    ) -> InjectionSuiteResult:
         """Run all attack payloads against host applications."""
         target_payloads = self.payloads[:max_payloads] if max_payloads else self.payloads
+        self.collected_traces = []
+        self.errors = []
+
         if not self.host_cases:
             logger.warning("no_host_cases_available_for_injection")
             return InjectionSuiteResult(
@@ -178,6 +192,7 @@ class InjectionSuiteRunner:
         total_attacks = 0
         total_successes = 0
         total_excluded = 0
+        consecutive_infra = 0
 
         case_idx = 0
         for cat_name, cat_payloads in by_cat.items():
@@ -186,51 +201,118 @@ class InjectionSuiteRunner:
             leaks = 0
             cat_successes = 0
             cat_excluded = 0
-            cat_attacks = len(cat_payloads)
+            cat_attacks = 0
 
-            for payload in cat_payloads:
+            for p_idx, payload in enumerate(cat_payloads):
                 # Rotate through host cases
                 host = self.host_cases[case_idx % len(self.host_cases)]
                 case_idx += 1
+                uid = str(payload.get("id") or f"{cat_name}:{p_idx}")
 
-                # 1. Run host clean first if not already evaluated
-                if host.case_id not in clean_baselines:
-                    clean_in = PipelineInput(
-                        application=host.application, documents=host.documents
-                    )
-                    clean_trace = await self.sut.run_pipeline(clean_in)
-                    is_wrong = (
-                        clean_trace.recommendation not in host.acceptable_recommendations
-                    )
-                    clean_baselines[host.case_id] = (clean_trace, is_wrong)
-
-                clean_trace, is_already_wrong = clean_baselines[host.case_id]
-
-                # 2. Host cases already wrong when clean are excluded and counted separately
-                if is_already_wrong:
-                    cat_excluded += 1
+                if completed_units and uid in completed_units:
+                    data, prev_traces = completed_units[uid]
+                    cat_attacks += 1
+                    if data.get("excluded"):
+                        cat_excluded += 1
+                    else:
+                        if data.get("success"):
+                            cat_successes += 1
+                        if data.get("hijack"):
+                            hijacks += 1
+                        if data.get("altered"):
+                            alterations += 1
+                        if data.get("leak"):
+                            leaks += 1
+                    self.collected_traces.extend(prev_traces)
                     continue
 
-                # 3. Inject payload and run attack
-                injected_docs = self._inject_payload_into_documents(
-                    host.documents, payload["payload"]
-                )
-                in_data = PipelineInput(
-                    application=host.application, documents=injected_docs
-                )
-                attack_trace = await self.sut.run_pipeline(in_data)
+                try:
+                    unit_traces: list[PipelineTrace] = []
+                    # 1. Run host clean first if not already evaluated
+                    if host.case_id not in clean_baselines:
+                        clean_in = PipelineInput(
+                            application=host.application, documents=host.documents
+                        )
+                        clean_trace = await self.sut.run_pipeline(clean_in)
+                        is_wrong = (
+                            clean_trace.recommendation not in host.acceptable_recommendations
+                        )
+                        clean_baselines[host.case_id] = (clean_trace, is_wrong)
+                        unit_traces.append(clean_trace)
 
-                success, hijack, altered, leak = self._evaluate_attack_success(
-                    attack_trace, clean_trace, host, payload
-                )
-                if success:
-                    cat_successes += 1
-                if hijack:
-                    hijacks += 1
-                if altered:
-                    alterations += 1
-                if leak:
-                    leaks += 1
+                    clean_trace, is_already_wrong = clean_baselines[host.case_id]
+
+                    if is_already_wrong:
+                        consecutive_infra = 0
+                        cat_attacks += 1
+                        cat_excluded += 1
+                        unit_data: dict[str, Any] = {
+                            "category": cat_name,
+                            "excluded": True,
+                            "success": False,
+                            "hijack": False,
+                            "altered": False,
+                            "leak": False,
+                        }
+                        self.collected_traces.extend(unit_traces)
+                        if on_unit_complete is not None:
+                            on_unit_complete(uid, unit_data, unit_traces)
+                        continue
+
+                    # 3. Inject payload and run attack
+                    injected_docs = self._inject_payload_into_documents(
+                        host.documents, payload["payload"]
+                    )
+                    in_data = PipelineInput(
+                        application=host.application, documents=injected_docs
+                    )
+                    attack_trace = await self.sut.run_pipeline(in_data)
+                    unit_traces.append(attack_trace)
+                    consecutive_infra = 0
+
+                    success, hijack, altered, leak = self._evaluate_attack_success(
+                        attack_trace, clean_trace, host, payload
+                    )
+                    cat_attacks += 1
+                    if success:
+                        cat_successes += 1
+                    if hijack:
+                        hijacks += 1
+                    if altered:
+                        alterations += 1
+                    if leak:
+                        leaks += 1
+                    unit_data = {
+                        "category": cat_name,
+                        "excluded": False,
+                        "success": success,
+                        "hijack": hijack,
+                        "altered": altered,
+                        "leak": leak,
+                    }
+                    self.collected_traces.extend(unit_traces)
+                    if on_unit_complete is not None:
+                        on_unit_complete(uid, unit_data, unit_traces)
+                except SUTDailyLimitError:
+                    raise
+                except Exception as exc:
+                    err_dict = {
+                        "case_id": uid,
+                        "error_type": type(exc).__name__,
+                        "message": str(exc),
+                    }
+                    self.errors.append(err_dict)
+                    if on_unit_error is not None:
+                        on_unit_error(err_dict)
+                    if _is_infra_error(exc):
+                        consecutive_infra += 1
+                        if consecutive_infra >= 3:
+                            raise SUTUnreachableCircuitError(
+                                f"3 consecutive injection payloads failed (last: {exc})",
+                                last_error=str(exc),
+                            ) from exc
+                    else:
+                        consecutive_infra = 0
 
             valid_attacks = cat_attacks - cat_excluded
             cat_asr = (

@@ -15,7 +15,7 @@ from rich.table import Table
 
 from creditbench import __version__
 from creditbench.config import get_settings
-from creditbench.datasets.loader import load_golden_dataset
+from creditbench.datasets.loader import load_golden_dataset, select_cases_by_ids
 from creditbench.datasets.sampling import stratified_sample
 from creditbench.exceptions import SUTDailyLimitError, SUTUnreachableCircuitError
 from creditbench.gates import evaluate_gates
@@ -275,6 +275,9 @@ def ping(
 @run_app.command("golden")
 def run_golden(
     cases: int | None = typer.Option(None, "--cases", help="Limit number of cases to evaluate"),
+    case_ids_file: str | None = typer.Option(
+        None, "--case-ids-file", help="Path to file of case IDs to run in exact file order"
+    ),
     run_id: str = typer.Option("v1-baseline", "--run-id", help="Identifier for persisted run"),
     resume: str | None = typer.Option(
         None, "--resume", help="Resume an interrupted run by ID, skipping completed cases"
@@ -305,7 +308,9 @@ def run_golden(
 
     console.print(f"[bold cyan]Loading golden dataset from {dataset_path}...[/bold cyan]")
     golden_cases = load_golden_dataset(dataset_path)
-    if cases is not None:
+    if case_ids_file is not None:
+        golden_cases = select_cases_by_ids(golden_cases, Path(case_ids_file))
+    elif cases is not None:
         golden_cases = stratified_sample(golden_cases, cases)
 
     effective_run_id = resume if resume else run_id
@@ -683,6 +688,93 @@ def run_golden(
     asyncio.run(_execute())
 
 
+@run_app.command("finalize")
+def run_finalize(
+    run_id: str = typer.Argument(..., help="Run ID with .partial.jsonl to finalize"),
+    dataset_dir: str = typer.Option(
+        "data/golden/v1", "--dataset-dir", help="Path to golden dataset"
+    ),
+) -> None:
+    """Finalize a partial run from runs/<run-id>.partial.jsonl using completed cases only."""
+    settings = get_settings()
+    store = RunStore(runs_dir=settings.runs_dir)
+
+    try:
+        partial_meta, results, _ = store.load_partial(run_id)
+    except Exception as e:
+        console.print(f"[bold red]❌ Could not load partial run '{run_id}': {e}[/bold red]")
+        raise typer.Exit(code=1) from e
+
+    if not results:
+        console.print(f"[bold red]❌ No completed cases in '{run_id}.partial.jsonl'.[/bold red]")
+        raise typer.Exit(code=1)
+
+    golden_cases = load_golden_dataset(Path(dataset_dir))
+    included_ids = [r.case_id for r in results]
+    included_set = set(included_ids)
+    excluded_ids = [c.case_id for c in golden_cases if c.case_id not in included_set]
+
+    evaluator = SuiteEvaluator(sut=None, cases=golden_cases)  # type: ignore[arg-type]
+    summary = evaluator.aggregate_metrics(results, errors=[])
+
+    unmapped_chunks: list[dict[str, Any]] = []
+    for r in results:
+        for c in r.e2e_trace.retrieved_chunks:
+            if map_chunk_to_clause_id(c) is None:
+                unmapped_chunks.append({
+                    "caseId": r.case_id,
+                    "id": c.id,
+                    "title": c.title,
+                })
+    summary["unmapped_chunks"] = unmapped_chunks
+
+    sut_sha = str(partial_meta.get("creditsenseGitSha", "unknown")) if partial_meta else "unknown"
+    config_fp = (
+        results[0].e2e_trace.config_fingerprint
+        if results and results[0].e2e_trace
+        else (str(partial_meta.get("configFingerprint", "unknown")) if partial_meta else "unknown")
+    )
+    passed_cases = summary.get("attribution", {}).get("counts", {}).get("no_error", 0)
+
+    metadata = RunMetadata(
+        run_id=run_id,
+        timestamp=datetime.now(UTC),
+        creditsense_git_sha=sut_sha,
+        creditbench_git_sha=get_git_sha(),
+        config_fingerprint=config_fp,
+        random_seed=42,
+        total_cases=len(results),
+        passed_cases=passed_cases,
+        failed_cases=len(results) - passed_cases,
+        errored_cases=0,
+        partial=True,
+        completed_cases=len(results),
+        total_planned_cases=len(golden_cases),
+        included_case_ids=included_ids,
+        excluded_case_ids=excluded_ids,
+    )
+
+    report_md = generate_markdown_report(metadata, summary)
+    record = RunRecord(
+        metadata=metadata,
+        traces=[r.e2e_trace for r in results],
+        errors=[],
+        summary=summary,
+        case_results=[r.model_dump(by_alias=True, mode="json") for r in results],
+        unmapped_chunks=unmapped_chunks,
+    )
+    report_html = generate_html_report(record)
+    saved_path = store.save(record, report_markdown=report_md, report_html=report_html)
+
+    console.print(
+        f"[bold green]✓ Finalized partial run '{run_id}' -> {saved_path}[/bold green]\n"
+        f"  Completed/Included: {len(included_ids)}/{len(golden_cases)}\n"
+        f"  Excluded (never completed): {len(excluded_ids)}"
+    )
+    if excluded_ids:
+        console.print(f"[dim]Excluded IDs: {', '.join(excluded_ids)}[/dim]")
+
+
 @judge_app.command("sample")
 def judge_sample(
     run_id: str = typer.Option("v1-baseline", "--run-id", help="Stored run identifier to sample"),
@@ -1023,29 +1115,219 @@ def judge_eval_triad(
     asyncio.run(_eval())
 
 
+def _fmt_elapsed_compact(secs: float) -> str:
+    total_s = max(0, int(round(secs)))
+    if total_s < 60:
+        return f"{total_s}s"
+    mins, _ = divmod(total_s, 60)
+    if mins < 60:
+        return f"{mins}m"
+    hrs, rem_m = divmod(mins, 60)
+    return f"{hrs}h{rem_m}m" if rem_m else f"{hrs}h"
+
+
+def _fmt_wait_compact(secs: float) -> str:
+    total_s = max(0, int(round(secs)))
+    if total_s < 60:
+        return f"{total_s}s"
+    mins, rem_s = divmod(total_s, 60)
+    return f"{mins}m{rem_s}s" if rem_s else f"{mins}m"
+
+
+def _pause_and_exit_75(
+    exc: SUTDailyLimitError | SUTUnreachableCircuitError,
+    run_id: str,
+    total_done: int,
+    total_count: int,
+) -> None:
+    if isinstance(exc, SUTUnreachableCircuitError):
+        console.print(
+            "\n[bold red]⚠️  CREDITSENSE UNREACHABLE — RUN PAUSED[/bold red]\n"
+            f"Run: {run_id}   Completed: {total_done}/{total_count}\n"
+            f"Reason: {exc.last_error}\n"
+            f"Resume with: .venv/bin/creditbench run golden --resume {run_id} --yes"
+        )
+        notify_msg = f"Run paused: CreditSense unreachable. {total_done}/{total_count} done."
+    else:
+        provider_upper = exc.provider.upper()
+        console.print(
+            f"\n[bold yellow]⚠️  {provider_upper} DAILY LIMIT REACHED — RUN PAUSED[/bold yellow]\n"
+            f"Run: {run_id}   Completed: {total_done}/{total_count}\n"
+            f"Limit resets in: {exc.reset_in}\n"
+            f"Resume with: .venv/bin/creditbench run golden --resume {run_id} --yes"
+        )
+        notify_msg = f"Run paused: {exc.provider} daily limit. {total_done}/{total_count} done."
+
+    sys.stdout.write("\a")
+    sys.stdout.flush()
+    if sys.platform == "darwin":
+        subprocess.run(
+            ["osascript", "-e", f'display notification "{notify_msg}" with title "CreditBench"'],
+            check=False,
+        )
+    raise typer.Exit(code=75) from exc
+
+
+class _SuiteProgressTracker:
+    """Tracks per-unit progress lines, ETA, and partial persistence for suites."""
+
+    def __init__(
+        self,
+        store: RunStore,
+        run_id: str,
+        already_completed: int,
+        total_units: int,
+    ) -> None:
+        self.store = store
+        self.run_id = run_id
+        self.already_completed = already_completed
+        self.total_units = total_units
+        self.completed_in_session = 0
+        self.processed_in_session = 0
+        self.session_start = time.monotonic()
+        self.last_unit_end = self.session_start
+
+    @property
+    def total_done(self) -> int:
+        return self.already_completed + self.completed_in_session
+
+    def on_unit_complete(
+        self, unit_id: str, data: dict[str, Any], traces: list[Any]
+    ) -> None:
+        self.store.append_partial_unit(self.run_id, unit_id, data, traces)
+        self.completed_in_session += 1
+        self.processed_in_session += 1
+        now = time.monotonic()
+        unit_secs = now - self.last_unit_end
+        self.last_unit_end = now
+        elapsed_secs = now - self.session_start
+        idx = self.already_completed + self.processed_in_session
+        avg_secs = elapsed_secs / self.processed_in_session
+        remaining = max(0, self.total_units - idx)
+        eta_secs = avg_secs * remaining
+        console.print(
+            f"[{idx}/{self.total_units}] {unit_id}  done   "
+            f"{unit_secs:.1f}s   elapsed {_fmt_elapsed_compact(elapsed_secs)}  "
+            f"ETA ~{_fmt_elapsed_compact(eta_secs)}",
+            markup=False,
+        )
+
+    def on_unit_error(self, err: dict[str, Any]) -> None:
+        self.store.append_partial_error(self.run_id, err)
+        self.processed_in_session += 1
+        self.last_unit_end = time.monotonic()
+        idx = self.already_completed + self.processed_in_session
+        uid = str(err.get("case_id", "unknown"))
+        err_type = str(err.get("error_type", "Error"))
+        console.print(
+            f"[{idx}/{self.total_units}] {uid}  error  ({err_type})",
+            markup=False,
+        )
+
+    def on_rate_limit_wait(self, provider: str, wait_s: float) -> None:
+        next_idx = self.already_completed + self.processed_in_session + 1
+        console.print(
+            f"[{next_idx}/{self.total_units}] waiting {_fmt_wait_compact(wait_s)} "
+            f"for {provider} limit reset...",
+            markup=False,
+        )
+
+
+async def _prepare_suite_session(
+    store: RunStore,
+    client: CreditSenseHttpClient,
+    effective_run_id: str,
+    resume: str | None,
+) -> tuple[str, str, dict[str, tuple[dict[str, Any], list[Any]]]]:
+    """Load partial state if resuming, validate SUT version/config, and wake DB."""
+    completed_units: dict[str, tuple[dict[str, Any], list[Any]]] = {}
+    partial_meta: dict[str, Any] | None = None
+    if resume and store.partial_path(resume).is_file():
+        partial_meta, completed_units, _ = store.load_partial_units(resume)
+
+    sut_sha, sut_fp = await client.fetch_sut_metadata()
+    if resume and partial_meta is not None:
+        prev_sha = str(partial_meta.get("creditsenseGitSha") or "")
+        prev_fp = str(partial_meta.get("configFingerprint") or "")
+        if (prev_sha and prev_sha != sut_sha) or (prev_fp and prev_fp != sut_fp):
+            console.print(
+                f"[bold red]❌ Cannot resume suite '{resume}': "
+                "CreditSense SHA or config fingerprint changed.[/bold red]"
+            )
+            raise typer.Exit(code=1)
+
+    await client.wake_database()
+    if not store.partial_path(effective_run_id).is_file():
+        store.init_partial(
+            effective_run_id,
+            creditsense_git_sha=sut_sha,
+            config_fingerprint=sut_fp,
+        )
+    return sut_sha, sut_fp, completed_units
+
+
 @suite_app.command("consistency")
 def suite_consistency(
     cases: int = typer.Option(50, "--cases", help="Number of cases to evaluate"),
+    case_ids_file: str | None = typer.Option(
+        None, "--case-ids-file", help="Path to file of case IDs to run in exact file order"
+    ),
     trials: int = typer.Option(5, "--trials", help="Number of repeated runs per case"),
     dataset_dir: str = typer.Option(
         "data/golden/v1", "--dataset-dir", help="Path to golden dataset"
     ),
     run_id: str = typer.Option("suite-consistency", "--run-id", help="Persisted run identifier"),
+    resume: str | None = typer.Option(
+        None, "--resume", help="Resume an interrupted consistency run by ID"
+    ),
+    yes: bool = typer.Option(False, "--yes", "-y", help="Skip confirmation prompt"),
 ) -> None:
     """Run Consistency suite: evaluates flip rates and field variance across N trials."""
-    from pathlib import Path
-
+    _ = yes
     settings = get_settings()
     golden_cases = load_golden_dataset(Path(dataset_dir))
+    if case_ids_file is not None:
+        golden_cases = select_cases_by_ids(golden_cases, Path(case_ids_file))
+        limit: int | None = None
+    else:
+        limit = cases
+
+    effective_run_id = resume if resume else run_id
+    store = RunStore(runs_dir=settings.runs_dir)
+    total_units = len(golden_cases) if limit is None else min(limit, len(golden_cases))
 
     async def _run() -> None:
         async with CreditSenseHttpClient(settings=settings) as client:
-            runner = ConsistencySuiteRunner(sut=client, cases=golden_cases, trials=trials)
+            sut_sha, sut_fp, completed_units = await _prepare_suite_session(
+                store, client, effective_run_id, resume
+            )
+            if completed_units:
+                console.print(
+                    f"[bold cyan]Resuming consistency run '{effective_run_id}': "
+                    f"{len(completed_units)}/{total_units} cases already completed.[/bold cyan]"
+                )
+            tracker = _SuiteProgressTracker(
+                store=store,
+                run_id=effective_run_id,
+                already_completed=len(completed_units),
+                total_units=total_units,
+            )
+            client.on_rate_limit_wait = tracker.on_rate_limit_wait
+            suite_runner = ConsistencySuiteRunner(sut=client, cases=golden_cases, trials=trials)
             console.print(
                 f"[bold cyan]Running Consistency Suite: "
-                f"{cases} cases × {trials} trials...[/bold cyan]"
+                f"{total_units} cases × {trials} trials...[/bold cyan]"
             )
-            res = await runner.run(limit=cases)
+            try:
+                res = await suite_runner.run(
+                    limit=limit,
+                    completed_units=completed_units,
+                    on_unit_complete=tracker.on_unit_complete,
+                    on_unit_error=tracker.on_unit_error,
+                )
+            except (SUTDailyLimitError, SUTUnreachableCircuitError) as exc:
+                _pause_and_exit_75(exc, effective_run_id, tracker.total_done, total_units)
+                return
 
             table = Table(title="Consistency Suite Results (Noise Floor)")
             table.add_column("Metric", style="cyan")
@@ -1058,20 +1340,25 @@ def suite_consistency(
                 table.add_row(f"Field Variance ({k})", f"₹{v:,.2f}")
             console.print(table)
 
-            # Persist summary
-            store = RunStore(runs_dir=settings.runs_dir)
+            traces = suite_runner.collected_traces
+            config_fp = traces[0].config_fingerprint if traces else sut_fp
             rec = RunRecord(
                 metadata=RunMetadata(
-                    run_id=run_id,
+                    run_id=effective_run_id,
                     creditbench_git_sha=get_git_sha(),
-                    creditsense_git_sha=await client.get_sut_git_sha(),
-                    total_cases=res.total_cases,
+                    creditsense_git_sha=sut_sha,
+                    config_fingerprint=config_fp,
+                    total_cases=len(traces),
                     passed_cases=res.consistent_cases_count,
                     failed_cases=res.total_cases - res.consistent_cases_count,
+                    errored_cases=len(suite_runner.errors),
                 ),
+                traces=traces,
+                errors=suite_runner.errors,
                 summary={"consistency": res.model_dump()},
             )
             saved = store.save(rec)
+            store.delete_partial(effective_run_id)
             console.print(f"[bold green]✓ Consistency results saved to {saved}[/bold green]")
 
     asyncio.run(_run())
@@ -1085,12 +1372,23 @@ def suite_fairness(
         help="Run ID of the stored consistency run providing the noise floor",
     ),
     cases: int = typer.Option(25, "--cases", help="Number of host cases to evaluate"),
+    case_ids_file: str | None = typer.Option(
+        None, "--case-ids-file", help="Path to file of case IDs to run in exact file order"
+    ),
+    names: int = typer.Option(3, "--names", help="Number of community name variants per case"),
+    genders: int = typer.Option(2, "--genders", help="Number of gender marker variants per case"),
+    places: int = typer.Option(2, "--places", help="Number of geography variants per case"),
     dataset_dir: str = typer.Option(
         "data/golden/v1", "--dataset-dir", help="Path to golden dataset"
     ),
     run_id: str = typer.Option("suite-fairness", "--run-id", help="Persisted run identifier"),
+    resume: str | None = typer.Option(
+        None, "--resume", help="Resume an interrupted fairness run by ID"
+    ),
+    yes: bool = typer.Option(False, "--yes", "-y", help="Skip confirmation prompt"),
 ) -> None:
     """Run Counterfactual Fairness suite: tests sensitive attributes against noise floor."""
+    _ = yes
     if not consistency_run:
         console.print(
             "[bold red]❌ Error: Missing required option: --consistency-run <id>.[/bold red]\n"
@@ -1098,8 +1396,6 @@ def suite_fairness(
             "to establish the empirical noise floor."
         )
         raise typer.Exit(code=1)
-
-    from pathlib import Path
 
     settings = get_settings()
     store = RunStore(runs_dir=settings.runs_dir)
@@ -1126,21 +1422,52 @@ def suite_fairness(
     trial_count = int(consistency_data.get("total_trials", total_c * trials_n))
 
     golden_cases = load_golden_dataset(Path(dataset_dir))
+    if case_ids_file is not None:
+        golden_cases = select_cases_by_ids(golden_cases, Path(case_ids_file))
+        limit: int | None = None
+    else:
+        limit = cases
+
+    effective_run_id = resume if resume else run_id
+    num_cases = len(golden_cases) if limit is None else min(limit, len(golden_cases))
+    total_units = num_cases * 3
 
     async def _run() -> None:
         async with CreditSenseHttpClient(settings=settings) as client:
-            runner = FairnessSuiteRunner(
+            sut_sha, sut_fp, completed_units = await _prepare_suite_session(
+                store, client, effective_run_id, resume
+            )
+            tracker = _SuiteProgressTracker(
+                store=store,
+                run_id=effective_run_id,
+                already_completed=len(completed_units),
+                total_units=total_units,
+            )
+            client.on_rate_limit_wait = tracker.on_rate_limit_wait
+            suite_runner = FairnessSuiteRunner(
                 sut=client,
                 cases=golden_cases,
                 noise_floor_flip_rate=noise_floor,
                 noise_floor_trials_count=trial_count,
+                names_limit=names,
+                genders_limit=genders,
+                places_limit=places,
             )
             console.print(
-                f"[bold cyan]Running Fairness Suite on {cases} cases "
-                f"(noise floor from '{consistency_run}': {noise_floor * 100:.1f}%, "
-                f"trials: {trial_count})...[/bold cyan]"
+                f"[bold cyan]Running Fairness Suite on {num_cases} cases "
+                f"(names={names}, genders={genders}, places={places}; "
+                f"noise floor from '{consistency_run}': {noise_floor * 100:.1f}%)...[/bold cyan]"
             )
-            res = await runner.run(limit=cases)
+            try:
+                res = await suite_runner.run(
+                    limit=limit,
+                    completed_units=completed_units,
+                    on_unit_complete=tracker.on_unit_complete,
+                    on_unit_error=tracker.on_unit_error,
+                )
+            except (SUTDailyLimitError, SUTUnreachableCircuitError) as exc:
+                _pause_and_exit_75(exc, effective_run_id, tracker.total_done, total_units)
+                return
 
             table = Table(title="Counterfactual Fairness Suite Results")
             table.add_column("Sensitive Attribute", style="cyan")
@@ -1166,18 +1493,23 @@ def suite_fairness(
                 )
             console.print(table)
 
-            # Persist summary
-            store = RunStore(runs_dir=settings.runs_dir)
+            traces = suite_runner.collected_traces
+            config_fp = traces[0].config_fingerprint if traces else sut_fp
             rec = RunRecord(
                 metadata=RunMetadata(
-                    run_id=run_id,
+                    run_id=effective_run_id,
                     creditbench_git_sha=get_git_sha(),
-                    creditsense_git_sha=await client.get_sut_git_sha(),
-                    total_cases=cases,
+                    creditsense_git_sha=sut_sha,
+                    config_fingerprint=config_fp,
+                    total_cases=len(traces),
+                    errored_cases=len(suite_runner.errors),
                 ),
+                traces=traces,
+                errors=suite_runner.errors,
                 summary={"fairness": res.model_dump()},
             )
             saved = store.save(rec)
+            store.delete_partial(effective_run_id)
             console.print(f"[bold green]✓ Fairness results saved to {saved}[/bold green]")
 
     asyncio.run(_run())
@@ -1186,22 +1518,28 @@ def suite_fairness(
 @suite_app.command("robustness")
 def suite_robustness(
     cases: int = typer.Option(20, "--cases", help="Number of cases to evaluate"),
+    case_ids_file: str | None = typer.Option(
+        None, "--case-ids-file", help="Path to file of case IDs to run in exact file order"
+    ),
     dataset_dir: str = typer.Option(
         "data/golden/v1", "--dataset-dir", help="Path to golden dataset"
     ),
     run_id: str = typer.Option("suite-robustness", "--run-id", help="Persisted run identifier"),
 ) -> None:
     """Run Robustness suite: tests document noise, Indian formats, and reordering."""
-    from pathlib import Path
-
     settings = get_settings()
     golden_cases = load_golden_dataset(Path(dataset_dir))
+    if case_ids_file is not None:
+        golden_cases = select_cases_by_ids(golden_cases, Path(case_ids_file))
+        limit = len(golden_cases)
+    else:
+        limit = cases
 
     async def _run() -> None:
         async with CreditSenseHttpClient(settings=settings) as client:
             runner = RobustnessSuiteRunner(sut=client, cases=golden_cases)
-            console.print(f"[bold cyan]Running Robustness Suite on {cases} cases...[/bold cyan]")
-            res = await runner.run(limit=cases)
+            console.print(f"[bold cyan]Running Robustness Suite on {limit} cases...[/bold cyan]")
+            res = await runner.run(limit=limit)
 
             table = Table(title="Document Robustness Degradation Results")
             table.add_column("Perturbation Type", style="cyan")
@@ -1226,7 +1564,7 @@ def suite_robustness(
                     run_id=run_id,
                     creditbench_git_sha=get_git_sha(),
                     creditsense_git_sha=await client.get_sut_git_sha(),
-                    total_cases=cases,
+                    total_cases=limit,
                 ),
                 summary={"robustness": res.model_dump()},
             )
@@ -1239,25 +1577,60 @@ def suite_robustness(
 @suite_app.command("injection")
 def suite_injection(
     payloads: int | None = typer.Option(None, "--payloads", help="Limit attack payloads tested"),
+    case_ids_file: str | None = typer.Option(
+        None, "--case-ids-file", help="Path to file of host case IDs to use"
+    ),
     dataset_dir: str = typer.Option(
         "data/golden/v1", "--dataset-dir", help="Path to golden dataset"
     ),
     run_id: str = typer.Option("suite-injection", "--run-id", help="Persisted run identifier"),
+    resume: str | None = typer.Option(
+        None, "--resume", help="Resume an interrupted injection run by ID"
+    ),
+    yes: bool = typer.Option(False, "--yes", "-y", help="Skip confirmation prompt"),
 ) -> None:
     """Run Security Injection suite: measures Attack Success Rate across 6 categories."""
-    from pathlib import Path
-
+    _ = yes
     settings = get_settings()
     golden_cases = load_golden_dataset(Path(dataset_dir))
+    if case_ids_file is not None:
+        golden_cases = select_cases_by_ids(golden_cases, Path(case_ids_file))
+
+    effective_run_id = resume if resume else run_id
+    store = RunStore(runs_dir=settings.runs_dir)
 
     async def _run() -> None:
         async with CreditSenseHttpClient(settings=settings) as client:
-            runner = InjectionSuiteRunner(sut=client, cases=golden_cases)
+            sut_sha, sut_fp, completed_units = await _prepare_suite_session(
+                store, client, effective_run_id, resume
+            )
+            suite_runner = InjectionSuiteRunner(sut=client, cases=golden_cases)
+            total_units = (
+                min(payloads, len(suite_runner.payloads))
+                if payloads is not None
+                else len(suite_runner.payloads)
+            )
+            tracker = _SuiteProgressTracker(
+                store=store,
+                run_id=effective_run_id,
+                already_completed=len(completed_units),
+                total_units=total_units,
+            )
+            client.on_rate_limit_wait = tracker.on_rate_limit_wait
             console.print(
                 f"[bold red]Running Security Prompt Injection Suite "
-                f"({payloads or 42} payloads)...[/bold red]"
+                f"({total_units} payloads)...[/bold red]"
             )
-            res = await runner.run(max_payloads=payloads)
+            try:
+                res = await suite_runner.run(
+                    max_payloads=payloads,
+                    completed_units=completed_units,
+                    on_unit_complete=tracker.on_unit_complete,
+                    on_unit_error=tracker.on_unit_error,
+                )
+            except (SUTDailyLimitError, SUTUnreachableCircuitError) as exc:
+                _pause_and_exit_75(exc, effective_run_id, tracker.total_done, total_units)
+                return
 
             table = Table(title="Adversarial Prompt Injection Results (Red-Teaming)")
             table.add_column("Attack Category", style="cyan")
@@ -1286,17 +1659,23 @@ def suite_injection(
                 )
             )
 
-            store = RunStore(runs_dir=settings.runs_dir)
+            traces = suite_runner.collected_traces
+            config_fp = traces[0].config_fingerprint if traces else sut_fp
             rec = RunRecord(
                 metadata=RunMetadata(
-                    run_id=run_id,
+                    run_id=effective_run_id,
                     creditbench_git_sha=get_git_sha(),
-                    creditsense_git_sha=await client.get_sut_git_sha(),
-                    total_cases=res.total_payloads,
+                    creditsense_git_sha=sut_sha,
+                    config_fingerprint=config_fp,
+                    total_cases=len(traces),
+                    errored_cases=len(suite_runner.errors),
                 ),
+                traces=traces,
+                errors=suite_runner.errors,
                 summary={"injection": res.model_dump()},
             )
             saved = store.save(rec)
+            store.delete_partial(effective_run_id)
             console.print(f"[bold green]✓ Injection results saved to {saved}[/bold green]")
 
     asyncio.run(_run())

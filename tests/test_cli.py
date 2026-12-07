@@ -827,6 +827,286 @@ def test_cli_run_golden_circuit_breaker_exits_75(tmp_path: Path) -> None:
         assert "CREDITSENSE UNREACHABLE" not in res2.output
 
 
+def test_cli_run_finalize_and_case_ids_file(tmp_path: Path) -> None:
+    from creditbench.config import Settings
+    from creditbench.datasets.loader import load_golden_dataset
+    from creditbench.runner.store import RunStore
+
+    runs_dir = tmp_path / "runs"
+    store = RunStore(runs_dir=runs_dir)
+
+    golden_cases = load_golden_dataset(Path("data/golden/v1"))
+    target_ids = [golden_cases[2].case_id, golden_cases[0].case_id]
+    ids_file = tmp_path / "ids.txt"
+    ids_file.write_text("\n".join(target_ids) + "\n", encoding="utf-8")
+
+    mock_trace = PipelineTrace(
+        application=ApplicationData(
+            applicant_name="Varun Deshmukh",
+            amount_requested=300000,
+            tenure_months=36,
+            purpose="Renovation",
+        ),
+        extracted=ExtractedData(
+            monthly_income=80000,
+            monthly_obligations=10000,
+            average_bank_balance=50000,
+            bounced_payments=0,
+            employment_type="SALARIED",
+            credit_score=750,
+        ),
+        retrieval_query="Personal loan query",
+        retrieved_chunks=[],
+        reasoning="Income ₹80,000. Proposed EMI of ₹10,326.",
+        recommendation=Recommendation.APPROVE,
+        confidence=90,
+        findings=[],
+        cited_policy_ids=[],
+        model_used="openai/gpt-oss-120b",
+        latencies=StepLatencies(
+            extraction_ms=100,
+            retrieval_ms=50,
+            assessment_ms=150,
+            total_ms=300,
+        ),
+        config_fingerprint="a" * 64,
+    )
+
+    with (
+        patch("creditbench.cli.CreditSenseHttpClient.ping", new_callable=AsyncMock) as mock_ping,
+        patch(
+            "creditbench.cli.CreditSenseHttpClient.fetch_sut_metadata",
+            new_callable=AsyncMock,
+            return_value=("sha-1", "fp-1"),
+        ),
+        patch(
+            "creditbench.cli.CreditSenseHttpClient.wake_database",
+            new_callable=AsyncMock,
+            return_value=True,
+        ),
+        patch(
+            "creditbench.cli.CreditSenseHttpClient.run_pipeline",
+            new_callable=AsyncMock,
+            return_value=mock_trace,
+        ),
+        patch("creditbench.cli.get_settings") as mock_settings,
+    ):
+        mock_ping.return_value = True
+        mock_settings.return_value = Settings(runs_dir=runs_dir)
+
+        res = runner.invoke(
+            app,
+            [
+                "run",
+                "golden",
+                "--case-ids-file",
+                str(ids_file),
+                "--yes",
+                "--run-id",
+                "ids-order-test",
+            ],
+        )
+        assert res.exit_code == 0
+        rec = store.load("ids-order-test")
+        assert [c["caseId"] for c in rec.case_results] == target_ids
+
+    # Now test finalize on a partial file
+    store.init_partial("partial-fin", creditsense_git_sha="sha-1", config_fingerprint="fp-1")
+    for cr in rec.case_results:
+        from creditbench.models import CaseEvalResult
+
+        store.append_partial_case("partial-fin", CaseEvalResult.model_validate(cr))
+
+    with patch("creditbench.cli.get_settings") as mock_settings:
+        mock_settings.return_value = Settings(runs_dir=runs_dir)
+        res_fin = runner.invoke(app, ["run", "finalize", "partial-fin"])
+        assert res_fin.exit_code == 0
+        fin_rec = store.load("partial-fin")
+        assert fin_rec.metadata.partial is True
+        assert fin_rec.metadata.completed_cases == 2
+        assert fin_rec.metadata.total_planned_cases == 250
+        assert fin_rec.metadata.included_case_ids == target_ids
+        assert len(fin_rec.metadata.excluded_case_ids) == 248
+
+
+def test_cli_suite_consistency_resume_and_fairness_limits(tmp_path: Path) -> None:
+    from creditbench.config import Settings
+    from creditbench.datasets.loader import load_golden_dataset
+    from creditbench.exceptions import SUTDailyLimitError
+    from creditbench.models import RetrievedChunkData, TokenUsage
+    from creditbench.runner.store import RunStore
+    from creditbench.runner.verifier import RunVerifier
+
+    runs_dir = tmp_path / "runs"
+    store = RunStore(runs_dir=runs_dir)
+    golden_cases = load_golden_dataset(Path("data/golden/v1"))
+    ids_file = tmp_path / "suite_ids.txt"
+    ids_file.write_text(f"{golden_cases[0].case_id}\n{golden_cases[1].case_id}\n", encoding="utf-8")
+
+    call_idx = 0
+
+    def _make_trace(i: int) -> PipelineTrace:
+        return PipelineTrace(
+            application=ApplicationData(
+                applicant_name="Varun Deshmukh",
+                amount_requested=300000,
+                tenure_months=36,
+                purpose="Renovation",
+            ),
+            extracted=ExtractedData(
+                monthly_income=80000,
+                monthly_obligations=10000,
+                average_bank_balance=50000,
+                bounced_payments=0,
+                employment_type="SALARIED",
+                credit_score=750,
+            ),
+            retrieval_query="Personal loan query",
+            retrieved_chunks=[
+                RetrievedChunkData(
+                    id="c1",
+                    title="[POL-FOIR-001] FOIR ceiling",
+                    content="FOIR",
+                    distance=0.1,
+                )
+            ],
+            reasoning="Income ₹80,000.",
+            recommendation=Recommendation.APPROVE,
+            confidence=90,
+            findings=[],
+            cited_policy_ids=[],
+            model_used="openai/gpt-oss-120b",
+            latencies=StepLatencies(
+                extraction_ms=100 + i,
+                retrieval_ms=50,
+                assessment_ms=150,
+                total_ms=300 + i,
+            ),
+            token_usage=TokenUsage(
+                prompt_tokens=100 + i,
+                completion_tokens=50,
+                total_tokens=150 + i,
+            ),
+            config_fingerprint="b" * 64,
+        )
+
+    async def _run_then_limit(*args: object, **kwargs: object) -> PipelineTrace:
+        nonlocal call_idx
+        call_idx += 1
+        # 3 trials per case: pause on 2nd case (call 4)
+        if call_idx >= 4:
+            raise SUTDailyLimitError("TPD", provider="Groq", reset_in="15m", status_code=429)
+        return _make_trace(call_idx)
+
+    with (
+        patch(
+            "creditbench.cli.CreditSenseHttpClient.fetch_sut_metadata",
+            new_callable=AsyncMock,
+            return_value=("sha-1", "fp-1"),
+        ),
+        patch(
+            "creditbench.cli.CreditSenseHttpClient.wake_database",
+            new_callable=AsyncMock,
+            return_value=True,
+        ),
+        patch(
+            "creditbench.cli.CreditSenseHttpClient.run_pipeline",
+            side_effect=_run_then_limit,
+        ),
+        patch("creditbench.cli.subprocess.run"),
+        patch("creditbench.cli.get_settings") as mock_settings,
+    ):
+        mock_settings.return_value = Settings(runs_dir=runs_dir)
+        res1 = runner.invoke(
+            app,
+            [
+                "suite",
+                "consistency",
+                "--case-ids-file",
+                str(ids_file),
+                "--trials",
+                "3",
+                "--run-id",
+                "cons-test",
+                "--yes",
+            ],
+        )
+        assert res1.exit_code == 75
+        assert store.partial_path("cons-test").is_file()
+
+    # Resume and finish
+    async def _run_ok(*args: object, **kwargs: object) -> PipelineTrace:
+        nonlocal call_idx
+        call_idx += 1
+        return _make_trace(call_idx)
+
+    with (
+        patch(
+            "creditbench.cli.CreditSenseHttpClient.fetch_sut_metadata",
+            new_callable=AsyncMock,
+            return_value=("sha-1", "fp-1"),
+        ),
+        patch(
+            "creditbench.cli.CreditSenseHttpClient.wake_database",
+            new_callable=AsyncMock,
+            return_value=True,
+        ),
+        patch(
+            "creditbench.cli.CreditSenseHttpClient.run_pipeline",
+            side_effect=_run_ok,
+        ),
+        patch("creditbench.cli.get_settings") as mock_settings,
+    ):
+        mock_settings.return_value = Settings(runs_dir=runs_dir)
+        res2 = runner.invoke(
+            app,
+            [
+                "suite",
+                "consistency",
+                "--case-ids-file",
+                str(ids_file),
+                "--trials",
+                "3",
+                "--resume",
+                "cons-test",
+                "--yes",
+            ],
+        )
+        assert res2.exit_code == 0
+        assert not store.partial_path("cons-test").exists()
+        cons_rec = store.load("cons-test")
+        assert len(cons_rec.traces) == 6
+        checks = RunVerifier().verify_all(cons_rec)
+        assert all(c.passed for c in checks), checks
+
+        # Test fairness with --names 1 --genders 1 --places 1
+        res_fair = runner.invoke(
+            app,
+            [
+                "suite",
+                "fairness",
+                "--consistency-run",
+                "cons-test",
+                "--case-ids-file",
+                str(ids_file),
+                "--names",
+                "1",
+                "--genders",
+                "1",
+                "--places",
+                "1",
+                "--run-id",
+                "fair-test",
+                "--yes",
+            ],
+        )
+        assert res_fair.exit_code == 0
+        fair_rec = store.load("fair-test")
+        assert fair_rec.summary["fairness"]["attribute_results"]["gender_markers"][
+            "variants_evaluated"
+        ] == 2
+
+
 def test_cli_suite_fairness_missing_consistency_run() -> None:
     result = runner.invoke(app, ["suite", "fairness"])
     assert result.exit_code == 1
