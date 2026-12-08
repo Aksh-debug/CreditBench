@@ -1201,6 +1201,66 @@ def test_cli_judge_calibrate_disagreement_fixture(tmp_path: Path) -> None:
     assert "0.400" in result.output
 
 
+def test_cli_judge_calibrate_named_annotator_and_spot_check(tmp_path: Path) -> None:
+    sheet_csv = tmp_path / "sheet.csv"
+    sheet_csv.write_text(
+        "item_id,metric,question,context,subject,label_guide\n"
+        "ITEM-001,groundedness,Q1,C1,S1,1 = yes, 0 = no\n"
+        "ITEM-002,groundedness,Q2,C2,S2,1 = yes, 0 = no\n"
+        "ITEM-003,context_relevance,Q3,C3,S3,1 = yes, 0 = no\n"
+        "ITEM-004,context_relevance,Q4,C4,S4,1 = yes, 0 = no\n",
+        encoding="utf-8",
+    )
+
+    labels_csv = tmp_path / "labels.csv"
+    labels_csv.write_text(
+        "item_id,label,rationale\n"
+        "ITEM-001,1,Supported\n"
+        "ITEM-002,0,Unsupported\n"
+        "ITEM-003,1,Relevant\n"
+        "ITEM-004,0,Irrelevant\n",
+        encoding="utf-8",
+    )
+
+    spot_csv = tmp_path / "spot.csv"
+    spot_csv.write_text(
+        "item_id,label\n"
+        "ITEM-001,1\n"
+        "ITEM-002,1\n",
+        encoding="utf-8",
+    )
+
+    preds_file = tmp_path / "preds.json"
+    preds_file.write_text(
+        json.dumps({"ITEM-001": 1, "ITEM-002": 0, "ITEM-003": 1, "ITEM-004": 1}),
+        encoding="utf-8",
+    )
+
+    result = runner.invoke(
+        app,
+        [
+            "judge",
+            "calibrate",
+            "--labels",
+            str(labels_csv),
+            "--annotator",
+            "Shobhit",
+            "--sheet",
+            str(sheet_csv),
+            "--spot-check",
+            str(spot_csv),
+            "--predictions",
+            str(preds_file),
+            "--dev-ratio",
+            "1.0",
+        ],
+    )
+    assert result.exit_code == 0
+    assert "agreement with Shobhit" in result.output
+    assert "human" not in result.output.lower()
+    assert "Spot-check match with Shobhit: 1/2 (50.0%)" in result.output
+
+
 def test_cli_judge_probe_bias_missing_api_key(tmp_path: Path) -> None:
     with patch("creditbench.cli.get_settings") as mock_settings:
         from creditbench.config import Settings

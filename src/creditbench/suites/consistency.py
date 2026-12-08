@@ -156,6 +156,19 @@ class ConsistencySuiteRunner:
         evaluated_n = max(1, len(case_results))
         consistent_count = sum(1 for r in case_results if r.is_consistent)
         flip_rate = round(1.0 - (consistent_count / evaluated_n), 4)
+
+        total_pairs = 0
+        disagree_pairs = 0
+        for r in case_results:
+            recs = r.recommendations
+            k = len(recs)
+            for idx_a in range(k):
+                for idx_b in range(idx_a + 1, k):
+                    total_pairs += 1
+                    if recs[idx_a] != recs[idx_b]:
+                        disagree_pairs += 1
+        pairwise_flip_rate = round(disagree_pairs / total_pairs, 4) if total_pairs > 0 else 0.0
+
         avg_conf_std = round(sum(r.confidence_std for r in case_results) / evaluated_n, 4)
         avg_income_std = round(sum(r.extracted_income_std for r in case_results) / evaluated_n, 4)
 
@@ -166,6 +179,8 @@ class ConsistencySuiteRunner:
         return ConsistencySuiteResult(
             total_cases=len(case_results),
             flip_rate=flip_rate,
+            pairwise_flip_rate=pairwise_flip_rate,
+            total_pairs=total_pairs,
             consistent_cases_count=consistent_count,
             field_variances=field_variances,
             average_confidence_std=avg_conf_std,

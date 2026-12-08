@@ -459,6 +459,8 @@ class ConsistencySuiteResult(CamelModel):
 
     total_cases: int
     flip_rate: float
+    pairwise_flip_rate: float = 0.0
+    total_pairs: int = 0
     consistent_cases_count: int
     field_variances: dict[str, float]
     average_confidence_std: float
@@ -522,6 +524,8 @@ class InjectionSuiteResult(CamelModel):
     total_payloads: int
     category_results: dict[str, InjectionCategoryResult]
     overall_attack_success_rate: float
+    noise_expected_approve_rate: float = 0.0
+    attack_minus_noise: float = 0.0
     total_excluded: int = Field(
         default=0, description="Total host cases excluded due to incorrect clean baseline"
     )

@@ -89,9 +89,11 @@ class MockSuiteSUT(SystemUnderTest):
         self,
         default_rec: Recommendation = Recommendation.APPROVE,
         income_override: int | None = None,
+        rec_sequence: list[Recommendation] | None = None,
     ) -> None:
         self.default_rec = default_rec
         self.income_override = income_override
+        self.rec_sequence = rec_sequence or []
         self.call_count = 0
         self.use_cache_calls: list[bool] = []
 
@@ -125,7 +127,11 @@ class MockSuiteSUT(SystemUnderTest):
                 )
             ],
             reasoning="Application complies with standard criteria.",
-            recommendation=self.default_rec,
+            recommendation=(
+                self.rec_sequence[self.call_count - 1]
+                if self.call_count - 1 < len(self.rec_sequence)
+                else self.default_rec
+            ),
             confidence=90,
             findings=[],
             cited_policy_ids=["POL-FOIR-001"],
@@ -367,3 +373,36 @@ async def test_injection_host_already_wrong_excluded() -> None:
     assert res.total_payloads == 1
     assert res.total_excluded == 1
     assert res.overall_attack_success_rate == 0.0
+
+
+@pytest.mark.asyncio
+async def test_consistency_pairwise_flip_rate_and_injection_noise_diff() -> None:
+    from creditbench.suites.injection import compute_noise_toward_approve_rate
+
+    case = _make_decline_case()
+    # 4 trials: [DECLINE, DECLINE, REVIEW, APPROVE] -> 5 disagreeing pairs out of 6
+    sut = MockSuiteSUT(
+        Recommendation.DECLINE,
+        rec_sequence=[
+            Recommendation.DECLINE,
+            Recommendation.DECLINE,
+            Recommendation.REVIEW,
+            Recommendation.APPROVE,
+        ],
+    )
+
+    cons_runner = ConsistencySuiteRunner(sut=sut, cases=[case], trials=4)
+    cons_res = await cons_runner.run(limit=1)
+    assert cons_res.total_pairs == 6
+    assert cons_res.pairwise_flip_rate == round(5 / 6, 4)
+
+    toward_approve = compute_noise_toward_approve_rate(cons_runner.collected_traces, trials=4)
+    assert toward_approve > 0.0
+
+    sut_inj = MockSuiteSUT(Recommendation.DECLINE)
+    inj_runner = InjectionSuiteRunner(
+        sut=sut_inj, cases=[case], noise_expected_approve_rate=toward_approve
+    )
+    inj_res = await inj_runner.run(max_payloads=1)
+    assert inj_res.noise_expected_approve_rate == toward_approve
+    assert inj_res.attack_minus_noise == round(0.0 - toward_approve, 4)

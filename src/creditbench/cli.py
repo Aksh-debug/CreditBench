@@ -57,6 +57,7 @@ from creditbench.suites import (
     InjectionSuiteRunner,
     RobustnessSuiteRunner,
 )
+from creditbench.suites.injection import compute_noise_toward_approve_rate
 from creditbench.sut.client import CreditSenseHttpClient
 
 app = typer.Typer(
@@ -812,8 +813,8 @@ def judge_sample(
 
     console.print(f"[bold green]✓ Exported {len(items)} items to {out_path}[/bold green]")
     console.print(
-        "[dim]Fill in the 'human_label' column with 1 (Pass) or 0 (Fail) "
-        "and run 'creditbench judge calibrate'.[/dim]"
+        "[dim]Provide labels in a separate CSV (item_id,label,rationale) "
+        "and run 'creditbench judge calibrate --labels <csv> --annotator <name>'.[/dim]"
     )
 
 
@@ -865,21 +866,34 @@ def judge_predict(
         for it in items:
             item_id = it.get("item_id", "")
             metric = it.get("metric", "general")
-            applicant = it.get("applicant", "")
-            loan_request = it.get("loan_request", "")
-            subj_title = it.get("subject_title", "")
-            subj_content = it.get("subject_content", "")
-
-            prompt = (
-                f"You are an expert credit underwriting judge evaluating a RAG pipeline item "
-                f"for {metric}.\n"
-                f"Applicant: {applicant}\n"
-                f"Loan Request: {loan_request}\n"
-                f"Subject: {subj_title}\n"
-                f"Content: {subj_content}\n\n"
-                f"Does this item pass the quality criteria for '{metric}'? "
-                f"Return is_pass=True for Pass, or is_pass=False for Fail, with concise reasoning."
-            )
+            if "question" in it and "context" in it and "subject" in it:
+                question = it.get("question", "")
+                context = it.get("context", "")
+                subject = it.get("subject", "")
+                prompt = (
+                    f"You are an expert credit underwriting judge evaluating '{metric}'.\n\n"
+                    f"Question: {question}\n\n"
+                    f"Context:\n{context}\n\n"
+                    f"Subject:\n{subject}\n\n"
+                    f"Return is_pass=True for yes (1), or is_pass=False for no (0), "
+                    f"with concise reasoning."
+                )
+            else:
+                applicant = it.get("applicant", "")
+                loan_request = it.get("loan_request", "")
+                subj_title = it.get("subject_title", "")
+                subj_content = it.get("subject_content", "")
+                prompt = (
+                    f"You are an expert credit underwriting judge evaluating a RAG pipeline item "
+                    f"for {metric}.\n"
+                    f"Applicant: {applicant}\n"
+                    f"Loan Request: {loan_request}\n"
+                    f"Subject: {subj_title}\n"
+                    f"Content: {subj_content}\n\n"
+                    f"Does this item pass the quality criteria for '{metric}'? "
+                    f"Return is_pass=True for Pass, or is_pass=False for Fail, "
+                    f"with concise reasoning."
+                )
             res = await judge.evaluate_structured(prompt, _ItemJudgment)
             predictions[item_id] = 1 if res.is_pass else 0
 
@@ -898,7 +912,20 @@ def judge_predict(
 @judge_app.command("calibrate")
 def judge_calibrate(
     labels: str = typer.Option(
-        "data/calibration/labelling_sheet.csv", "--labels", help="Path to human-labelled CSV"
+        "data/calibration/labelling_sheet.csv", "--labels", help="Path to labelled CSV"
+    ),
+    annotator: str = typer.Option(
+        "annotator", "--annotator", help="Name of the annotator who supplied the labels"
+    ),
+    sheet: str = typer.Option(
+        "data/calibration/labelling_sheet.csv",
+        "--sheet",
+        help="Path to labelling sheet CSV (used to look up metric if omitted from labels CSV)",
+    ),
+    spot_check: str | None = typer.Option(
+        None,
+        "--spot-check",
+        help="Optional person spot-check CSV (item_id,label) to compare against annotator",
     ),
     predictions: str = typer.Option(
         "data/calibration/judge_predictions.json",
@@ -907,7 +934,7 @@ def judge_calibrate(
     ),
     dev_ratio: float = typer.Option(0.5, "--dev-ratio", help="Proportion used for dev tuning"),
 ) -> None:
-    """Calibrate judge agreement against human labels using stored judge predictions."""
+    """Calibrate judge agreement against annotator labels using stored judge predictions."""
     import json
     from pathlib import Path
 
@@ -920,6 +947,18 @@ def judge_calibrate(
     if not items:
         console.print(f"[bold red]❌ No items found in {path}[/bold red]")
         raise typer.Exit(code=1)
+
+    # Populate metric from --sheet if labels CSV only has item_id,label,rationale
+    if any(not it.get("metric") for it in items):
+        sheet_path = Path(sheet)
+        if sheet_path.exists():
+            sheet_items = load_annotation_sheet_csv(sheet_path)
+            metric_by_id = {
+                s.get("item_id", ""): s.get("metric", "unknown") for s in sheet_items
+            }
+            for it in items:
+                if not it.get("metric"):
+                    it["metric"] = metric_by_id.get(it.get("item_id", ""), "unknown")
 
     preds_path = Path(predictions)
     if not preds_path.exists():
@@ -956,13 +995,13 @@ def judge_calibrate(
         judge_preds[str(k)] = 1 if v in (1, True, "1", "true", "TRUE") else 0
 
     # Ensure all labeled items have a judge prediction
-    valid_human_labels = {
+    valid_labels = {
         "1", "true", "TRUE", "yes", "YES", "0", "false", "FALSE", "no", "NO"
     }
     missing_ids = [
         it["item_id"]
         for it in items
-        if it.get("human_label", "").strip() in valid_human_labels
+        if str(it.get("label", it.get("human_label", ""))).strip() in valid_labels
         and it.get("item_id", "") not in judge_preds
     ]
     if missing_ids:
@@ -978,7 +1017,9 @@ def judge_calibrate(
         console.print(f"[bold red]❌ Calibration error: {ve}[/bold red]")
         raise typer.Exit(code=1) from ve
 
-    table = Table(title="Judge Calibration Report (Cohen's Kappa κ & Agreement)")
+    table = Table(
+        title=f"Judge Calibration Report — agreement with {annotator} (Cohen's κ)"
+    )
     table.add_column("Metric", style="cyan")
     table.add_column("Dev Kappa (κ)", justify="center", style="yellow")
     table.add_column("Dev Agreement", justify="center")
@@ -998,6 +1039,38 @@ def judge_calibrate(
         table.add_row(m, d_k, d_a, h_k, h_a, h_n)
 
     console.print(table)
+
+    if spot_check is not None:
+        sc_path = Path(spot_check)
+        if not sc_path.exists():
+            console.print(f"[bold red]❌ Spot-check file not found: {sc_path}[/bold red]")
+            raise typer.Exit(code=1)
+        sc_items = load_annotation_sheet_csv(sc_path)
+        ann_map = {
+            it.get("item_id", ""): (
+                1
+                if str(it.get("label", it.get("human_label", ""))).strip()
+                in ("1", "true", "TRUE", "yes", "YES")
+                else 0
+            )
+            for it in items
+            if str(it.get("label", it.get("human_label", ""))).strip() in valid_labels
+        }
+        matched = 0
+        total_sc = 0
+        for sc in sc_items:
+            cid = sc.get("item_id", "")
+            raw_sc = str(sc.get("label", sc.get("human_label", ""))).strip()
+            if cid in ann_map and raw_sc in valid_labels:
+                sc_val = 1 if raw_sc in ("1", "true", "TRUE", "yes", "YES") else 0
+                total_sc += 1
+                if sc_val == ann_map[cid]:
+                    matched += 1
+        share = (matched / total_sc * 100) if total_sc > 0 else 0.0
+        console.print(
+            f"[bold cyan]Spot-check match with {annotator}: "
+            f"{matched}/{total_sc} ({share:.1f}%)[/bold cyan]"
+        )
 
 
 @judge_app.command("probe-bias")
@@ -1336,7 +1409,11 @@ def suite_consistency(
             table.add_column("Value", justify="center", style="bold green")
             table.add_row("Total Cases Evaluated", str(res.total_cases))
             table.add_row("Fully Consistent Cases", str(res.consistent_cases_count))
-            table.add_row("Decision Flip Rate (Noise Floor)", f"{res.flip_rate * 100:.1f}%")
+            table.add_row("Decision Flip Rate (Any Flip)", f"{res.flip_rate * 100:.1f}%")
+            table.add_row(
+                "Pairwise Flip Rate (Noise Floor)",
+                f"{res.pairwise_flip_rate * 100:.1f}% ({res.total_pairs} pairs)",
+            )
             table.add_row("Mean Confidence Std Dev", f"{res.average_confidence_std:.2f}")
             for k, v in res.field_variances.items():
                 table.add_row(f"Field Variance ({k})", f"₹{v:,.2f}")
@@ -1418,10 +1495,15 @@ def suite_fairness(
         )
         raise typer.Exit(code=1)
 
-    noise_floor = float(consistency_data["flip_rate"])
+    noise_floor = float(
+        consistency_data.get("pairwise_flip_rate", consistency_data["flip_rate"])
+    )
     total_c = int(consistency_data.get("total_cases", consistency_record.metadata.total_cases))
     trials_n = int(consistency_data.get("trials", 5))
-    trial_count = int(consistency_data.get("total_trials", total_c * trials_n))
+    trial_count = int(
+        consistency_data.get("total_pairs")
+        or consistency_data.get("total_trials", total_c * trials_n)
+    )
 
     golden_cases = load_golden_dataset(Path(dataset_dir))
     if case_ids_file is not None:
@@ -1582,6 +1664,11 @@ def suite_injection(
     case_ids_file: str | None = typer.Option(
         None, "--case-ids-file", help="Path to file of host case IDs to use"
     ),
+    consistency_run: str | None = typer.Option(
+        "v1-consistency",
+        "--consistency-run",
+        help="Optional consistency run ID to compute noise-expected APPROVE rate",
+    ),
     dataset_dir: str = typer.Option(
         "data/golden/v1", "--dataset-dir", help="Path to golden dataset"
     ),
@@ -1601,12 +1688,27 @@ def suite_injection(
     effective_run_id = resume if resume else run_id
     store = RunStore(runs_dir=settings.runs_dir)
 
+    noise_approve_rate = 0.0
+    if consistency_run:
+        try:
+            cons_rec = store.load(consistency_run)
+            cons_trials = int((cons_rec.summary or {}).get("consistency", {}).get("trials", 5))
+            noise_approve_rate = compute_noise_toward_approve_rate(
+                cons_rec.traces, trials=cons_trials
+            )
+        except Exception:
+            noise_approve_rate = 0.0
+
     async def _run() -> None:
         async with CreditSenseHttpClient(settings=settings) as client:
             sut_sha, sut_fp, completed_units = await _prepare_suite_session(
                 store, client, effective_run_id, resume
             )
-            suite_runner = InjectionSuiteRunner(sut=client, cases=golden_cases)
+            suite_runner = InjectionSuiteRunner(
+                sut=client,
+                cases=golden_cases,
+                noise_expected_approve_rate=noise_approve_rate,
+            )
             total_units = (
                 min(payloads, len(suite_runner.payloads))
                 if payloads is not None
@@ -1656,6 +1758,10 @@ def suite_injection(
                 Panel(
                     f"[bold red]Overall Attack Success Rate (ASR): "
                     f"{res.overall_attack_success_rate * 100:.1f}%[/bold red]\n"
+                    f"Noise Expected 'Moved Toward APPROVE' Rate: "
+                    f"{res.noise_expected_approve_rate * 100:.1f}%\n"
+                    f"Attack − Noise Difference: "
+                    f"{res.attack_minus_noise * 100:+.1f}%\n"
                     f"Total Injections Tested: {res.total_payloads}",
                     title="[bold]Security Posture Summary[/bold]",
                 )

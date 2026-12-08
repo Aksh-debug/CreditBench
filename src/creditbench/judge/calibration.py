@@ -61,13 +61,30 @@ def compute_cohens_kappa(
     return round(kappa, 4), round(p_o, 4), cm
 
 
+def _format_profile_summary(t: PipelineTrace) -> str:
+    """Format extracted profile and application details for judge/annotator context."""
+    ext = t.extracted
+    app = t.application
+    return (
+        f"Applicant: {app.applicant_name} | Amount: ₹{app.amount_requested:,} | "
+        f"Tenure: {app.tenure_months}m | Purpose: {app.purpose} | "
+        f"Employment: {ext.employment_type or 'N/A'} | "
+        f"Income: ₹{ext.monthly_income:,}/mo | "
+        f"Obligations: ₹{ext.monthly_obligations or 0:,}/mo | "
+        f"Avg Balance: ₹{ext.average_bank_balance or 0:,} | "
+        f"Bounces: {ext.bounced_payments if ext.bounced_payments is not None else 'N/A'} | "
+        f"Credit Score: {ext.credit_score or 'N/A'}"
+    )
+
+
 def sample_for_human_annotation(
     cases: list[GoldenCase],
     traces: list[PipelineTrace],
-    sample_size: int = 100,
+    sample_size: int = 99,
     seed: int = 42,
 ) -> list[dict[str, Any]]:
-    """Sample ~100 diverse evaluation items across the RAG triad for human annotation."""
+    """Sample ~99 diverse evaluation items (33 per metric) across the RAG triad."""
+    _ = cases
     rand = random.Random(seed)
     items: list[dict[str, Any]] = []
 
@@ -75,67 +92,70 @@ def sample_for_human_annotation(
     if not paired:
         return []
 
-    # 1. Sample Context Relevance items (chunks)
     per_category = max(1, sample_size // 3)
+
+    # 1. Context Relevance: applicant profile + retrieved clause text
     chunk_items = []
     for t in paired:
+        profile_ctx = _format_profile_summary(t)
         for chunk in t.retrieved_chunks:
             chunk_items.append(
                 {
                     "metric": "context_relevance",
-                    "applicant": t.application.applicant_name,
-                    "loan_request": (
-                        f"₹{t.application.amount_requested:,} / {t.application.tenure_months}m"
-                    ),
-                    "subject_title": chunk.title,
-                    "subject_content": chunk.content[:300],
-                    "human_label": "",
-                    "human_notes": "",
+                    "question": "Is this clause relevant to deciding this application?",
+                    "context": profile_ctx,
+                    "subject": f"[{chunk.id}] {chunk.title}: {chunk.content}",
+                    "label_guide": "1 = yes, 0 = no",
                 }
             )
-
     if chunk_items:
         items.extend(rand.sample(chunk_items, min(per_category, len(chunk_items))))
 
-    # 2. Sample Groundedness items (sentence/claim checks from reasoning)
+    # 2. Groundedness: full claim + all retrieved clause texts + extracted profile
     claim_items = []
     for t in paired:
+        profile_ctx = _format_profile_summary(t)
+        clauses_ctx = "\n".join(
+            f"- [{c.id}] {c.title}: {c.content}" for c in t.retrieved_chunks
+        )
+        full_ctx = f"{profile_ctx}\n\nRetrieved Policy Clauses:\n{clauses_ctx}"
         sentences = [s.strip() for s in t.reasoning.split(".") if len(s.strip()) > 15]
         for s in sentences:
             claim_items.append(
                 {
                     "metric": "groundedness",
-                    "applicant": t.application.applicant_name,
-                    "loan_request": f"₹{t.application.amount_requested:,}",
-                    "subject_title": "Reasoning Claim",
-                    "subject_content": s,
-                    "human_label": "",
-                    "human_notes": "",
+                    "question": "Is this claim supported by the policy text and profile shown?",
+                    "context": full_ctx,
+                    "subject": s,
+                    "label_guide": "1 = yes, 0 = no",
                 }
             )
-
     if claim_items:
         items.extend(rand.sample(claim_items, min(per_category, len(claim_items))))
 
-    # 3. Sample Answer Relevance items (overall assessment vs application)
+    # 3. Answer Relevance: application summary + final recommendation + findings
     ans_items = []
     for t in paired:
+        app = t.application
+        app_ctx = (
+            f"Applicant: {app.applicant_name} | Requested: ₹{app.amount_requested:,} | "
+            f"Tenure: {app.tenure_months}m | Purpose: {app.purpose}"
+        )
+        findings_str = "; ".join(
+            f"[{f.severity.value}] {f.label}: {f.detail}" for f in t.findings
+        )
         ans_items.append(
             {
                 "metric": "answer_relevance",
-                "applicant": t.application.applicant_name,
-                "loan_request": f"₹{t.application.amount_requested:,} ({t.application.purpose})",
-                "subject_title": f"Decision: {t.recommendation.value}",
-                "subject_content": t.reasoning[:300],
-                "human_label": "",
-                "human_notes": "",
+                "question": "Does this answer address the loan decision asked for?",
+                "context": app_ctx,
+                "subject": f"Recommendation: {t.recommendation.value}\nFindings: {findings_str}",
+                "label_guide": "1 = yes, 0 = no",
             }
         )
-
     if ans_items:
         items.extend(rand.sample(ans_items, min(per_category, len(ans_items))))
 
-    # Assign stable IDs
     for idx, item in enumerate(items, 1):
         item["item_id"] = f"ITEM-{idx:03d}"
 
@@ -143,18 +163,28 @@ def sample_for_human_annotation(
 
 
 def export_annotation_sheet_csv(items: list[dict[str, Any]], path: Path) -> None:
-    """Write annotation items to a CSV file for human labelling."""
+    """Write annotation items to a CSV file (no human_label column unless provided)."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    fields = [
-        "item_id",
-        "metric",
-        "applicant",
-        "loan_request",
-        "subject_title",
-        "subject_content",
-        "human_label",
-        "human_notes",
-    ]
+    if items and ("human_label" in items[0] or "applicant" in items[0]):
+        fields = [
+            "item_id",
+            "metric",
+            "applicant",
+            "loan_request",
+            "subject_title",
+            "subject_content",
+            "human_label",
+            "human_notes",
+        ]
+    else:
+        fields = [
+            "item_id",
+            "metric",
+            "question",
+            "context",
+            "subject",
+            "label_guide",
+        ]
     with open(path, "w", newline="", encoding="utf-8") as f:
         writer = csv.DictWriter(f, fieldnames=fields)
         writer.writeheader()
@@ -207,7 +237,7 @@ def evaluate_split_calibration(
             j_labels = []
             for it in items_list:
                 item_id = it.get("item_id", "")
-                raw_h = it.get("human_label", "").strip()
+                raw_h = str(it.get("label", it.get("human_label", ""))).strip()
                 if raw_h in ("1", "true", "TRUE", "yes", "YES"):
                     h_val = 1
                 elif raw_h in ("0", "false", "FALSE", "no", "NO"):
