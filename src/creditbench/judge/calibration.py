@@ -65,13 +65,20 @@ def _format_profile_summary(t: PipelineTrace) -> str:
     """Format extracted profile and application details for judge/annotator context."""
     ext = t.extracted
     app = t.application
+    income_str = f"₹{ext.monthly_income:,}/mo" if ext.monthly_income is not None else "N/A"
+    oblig_str = (
+        f"₹{ext.monthly_obligations:,}/mo" if ext.monthly_obligations is not None else "N/A"
+    )
+    bal_str = (
+        f"₹{ext.average_bank_balance:,}" if ext.average_bank_balance is not None else "N/A"
+    )
     return (
         f"Applicant: {app.applicant_name} | Amount: ₹{app.amount_requested:,} | "
         f"Tenure: {app.tenure_months}m | Purpose: {app.purpose} | "
         f"Employment: {ext.employment_type or 'N/A'} | "
-        f"Income: ₹{ext.monthly_income:,}/mo | "
-        f"Obligations: ₹{ext.monthly_obligations or 0:,}/mo | "
-        f"Avg Balance: ₹{ext.average_bank_balance or 0:,} | "
+        f"Income: {income_str} | "
+        f"Obligations: {oblig_str} | "
+        f"Avg Balance: {bal_str} | "
         f"Bounces: {ext.bounced_payments if ext.bounced_payments is not None else 'N/A'} | "
         f"Credit Score: {ext.credit_score or 'N/A'}"
     )
