@@ -863,7 +863,8 @@ def judge_predict(
             f"[bold cyan]Scoring {len(items)} calibration items with judge...[/bold cyan]"
         )
         predictions: dict[str, int] = {}
-        for it in items:
+        total_items = len(items)
+        for idx, it in enumerate(items, 1):
             item_id = it.get("item_id", "")
             metric = it.get("metric", "general")
             if "question" in it and "context" in it and "subject" in it:
@@ -896,6 +897,7 @@ def judge_predict(
                 )
             res = await judge.evaluate_structured(prompt, _ItemJudgment)
             predictions[item_id] = 1 if res.is_pass else 0
+            console.print(f"[{idx}/{total_items}] {item_id} done", markup=False)
 
         out_path = Path(output)
         out_path.parent.mkdir(parents=True, exist_ok=True)

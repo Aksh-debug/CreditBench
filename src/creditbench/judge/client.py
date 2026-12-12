@@ -22,6 +22,8 @@ from creditbench.judge.protocol import JudgeClient
 
 T = TypeVar("T", bound=BaseModel)
 
+JUDGE_PROMPT_VERSION = "v2"
+
 
 class BaseCachedJudgeClient:
     """Base class providing disk caching for judge calls."""
@@ -30,8 +32,14 @@ class BaseCachedJudgeClient:
         self.settings = settings or get_settings()
         self.cache_dir = self.settings.judge_cache_dir
 
-    def _get_cache_path(self, model: str, prompt: str, schema_name: str) -> Path:
-        key_content = f"{model}:{schema_name}:{prompt}"
+    def _get_cache_path(
+        self,
+        model: str,
+        prompt: str,
+        schema_name: str,
+        prompt_version: str = JUDGE_PROMPT_VERSION,
+    ) -> Path:
+        key_content = f"{model}:{prompt_version}:{schema_name}:{prompt}"
         key_hash = hashlib.sha256(key_content.encode("utf-8")).hexdigest()
         return self.cache_dir / f"{key_hash}.json"
 
@@ -101,8 +109,8 @@ class GeminiJudgeClient(BaseCachedJudgeClient, JudgeClient):
         }
 
         retrying = AsyncRetrying(
-            stop=stop_after_attempt(3),
-            wait=wait_exponential(multiplier=1.0, min=1.0, max=8.0),
+            stop=stop_after_attempt(9),
+            wait=wait_exponential(multiplier=10.0, min=10.0, max=120.0),
             retry=retry_if_exception_type((SUTTimeoutError, SUTConnectionError)),
             reraise=True,
         )
@@ -133,7 +141,8 @@ class GeminiJudgeClient(BaseCachedJudgeClient, JudgeClient):
                 try:
                     candidate = data["candidates"][0]["content"]["parts"][0]["text"]
                     parsed_json = json.loads(candidate)
-                    self._write_cache(cache_path, parsed_json)
+                    parsed_with_meta = {**parsed_json, "judge_model": self.model}
+                    self._write_cache(cache_path, parsed_with_meta)
                     return response_model.model_validate(parsed_json)
                 except Exception as e:
                     err_msg = f"Failed parsing Gemini structured response: {data}"

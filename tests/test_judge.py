@@ -402,3 +402,70 @@ def test_calibration_kappa_computation_with_disagreement() -> None:
     assert dev_stat.sample_size == 10
     assert dev_stat.confusion_matrix == cm
 
+
+@pytest.mark.asyncio
+async def test_gemini_judge_cache_versioning_and_503_retry(tmp_path: Path) -> None:
+    import json
+
+    import respx
+    from httpx import Response
+
+    from creditbench.config import Settings
+
+    settings = Settings(
+        judge_cache_dir=tmp_path / "judge_cache",
+        judge_cache_enabled=True,
+        judge_api_key="test-key",
+        judge_model="gemini-3.8-flash",
+    )
+    client = GeminiJudgeClient(settings=settings)
+
+    class DummyOut(BaseModel):
+        reasoning: str
+        is_pass: bool
+
+    p1 = client._get_cache_path("gemini-3.8-flash", "prompt", "DummyOut", "v1")
+    p2 = client._get_cache_path("gemini-3.8-flash", "prompt", "DummyOut", "v2")
+    p3 = client._get_cache_path("gemini-2.5-flash", "prompt", "DummyOut", "v2")
+    assert p1 != p2
+    assert p2 != p3
+
+    url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent"
+    with respx.mock:
+        respx.post(url).mock(
+            side_effect=[
+                Response(503, json={"error": {"code": 503, "status": "UNAVAILABLE"}}),
+                Response(
+                    200,
+                    json={
+                        "candidates": [
+                            {
+                                "content": {
+                                    "parts": [
+                                        {
+                                            "text": json.dumps(
+                                                {"reasoning": "ok", "is_pass": True}
+                                            )
+                                        }
+                                    ]
+                                }
+                            }
+                        ]
+                    },
+                ),
+            ]
+        )
+        # Patch sleep inside tenacity so test is instant
+        with pytest.MonkeyPatch.context() as mp:
+            async def _no_sleep(_s: float) -> None:
+                pass
+
+            mp.setattr("asyncio.sleep", _no_sleep)
+            res = await client.evaluate_structured("test prompt", DummyOut)
+            assert res.is_pass is True
+
+    cache_path = client._get_cache_path("gemini-3.8-flash", "test prompt", "DummyOut")
+    assert cache_path.exists()
+    stored = json.loads(cache_path.read_text(encoding="utf-8"))
+    assert stored["judge_model"] == "gemini-3.8-flash"
+
