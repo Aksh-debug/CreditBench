@@ -10,6 +10,7 @@ from pathlib import Path
 
 from pydantic import BaseModel
 
+from creditbench.judge.batch import BatchItemVerdict, BatchJudgeItem, BatchJudgeRunner
 from creditbench.judge.protocol import JudgeClient
 from creditbench.metrics.protocol import Metric
 from creditbench.models import (
@@ -215,3 +216,137 @@ class RAGTriadEvaluator:
             answer_relevance=ans_res,
             triad_mean_score=round(triad_mean, 4),
         )
+
+
+def _trace_profile_summary(trace: PipelineTrace) -> str:
+    app = trace.application
+    ext = trace.extracted
+    return (
+        f"Applicant: {app.applicant_name} | Amount: INR {app.amount_requested:,} | "
+        f"Tenure: {app.tenure_months}m | Purpose: {app.purpose} | "
+        f"Employment: {ext.employment_type or 'N/A'} | "
+        f"Income: {ext.monthly_income} | Obligations: {ext.monthly_obligations} | "
+        f"Avg Balance: {ext.average_bank_balance} | Bounces: {ext.bounced_payments} | "
+        f"Credit Score: {ext.credit_score}"
+    )
+
+
+def build_triad_batch_items(
+    traces: list[PipelineTrace],
+    docs_by_trace: list[list[DocumentData]] | None = None,
+) -> list[BatchJudgeItem]:
+    """Flatten RAG triad checks across traces into BatchJudgeItem entries."""
+    items: list[BatchJudgeItem] = []
+    for idx, trace in enumerate(traces):
+        profile_ctx = _trace_profile_summary(trace)
+        for c_idx, chunk in enumerate(trace.retrieved_chunks):
+            items.append(
+                BatchJudgeItem(
+                    item_id=f"T{idx}-CR-{c_idx}",
+                    metric="context_relevance",
+                    question="Is this clause relevant to deciding this application?",
+                    context=profile_ctx,
+                    subject=f"[{chunk.id}] {chunk.title}: {chunk.content}",
+                )
+            )
+        docs = docs_by_trace[idx] if docs_by_trace and idx < len(docs_by_trace) else []
+        doc_ctx = "\n".join(f"[{d.file_name}]: {d.raw_text}" for d in docs)
+        policy_ctx = "\n".join(f"[{c.id}] {c.title}: {c.content}" for c in trace.retrieved_chunks)
+        items.append(
+            BatchJudgeItem(
+                item_id=f"T{idx}-GR",
+                metric="groundedness",
+                question="Is this reasoning supported by the policy text and profile shown?",
+                context=f"{profile_ctx}\n\n{doc_ctx}\n\nPolicy Clauses:\n{policy_ctx}".strip(),
+                subject=trace.reasoning or "(empty reasoning)",
+            )
+        )
+        items.append(
+            BatchJudgeItem(
+                item_id=f"T{idx}-AR",
+                metric="answer_relevance",
+                question="Does this answer address the loan decision asked for?",
+                context=(
+                    f"Applicant: {trace.application.applicant_name} | "
+                    f"Requested: INR {trace.application.amount_requested:,} | "
+                    f"Tenure: {trace.application.tenure_months}m | "
+                    f"Purpose: {trace.application.purpose}"
+                ),
+                subject=f"Recommendation: {trace.recommendation.value}\n{trace.reasoning}",
+            )
+        )
+    return items
+
+
+def _assemble_trace_triad(
+    idx: int,
+    trace: PipelineTrace,
+    verdicts: dict[str, BatchItemVerdict],
+    runner: BatchJudgeRunner,
+) -> RAGTriadResult:
+    """Assemble RAGTriadResult for one trace from batch verdicts."""
+    chunk_judgements: list[ChunkRelevanceJudgement] = []
+    for c_idx, chunk in enumerate(trace.retrieved_chunks):
+        v = verdicts[f"T{idx}-CR-{c_idx}"]
+        chunk_judgements.append(
+            ChunkRelevanceJudgement(
+                chunk_id=chunk.id,
+                title=chunk.title,
+                is_relevant=v.is_pass,
+                relevance_score=1.0 if v.is_pass else 0.0,
+                reasoning=v.reasoning,
+            )
+        )
+    cr_count = sum(1 for j in chunk_judgements if j.is_relevant)
+    cr_avg = cr_count / len(chunk_judgements) if chunk_judgements else 1.0
+    ctx_res = ContextRelevanceResult(
+        chunk_judgements=chunk_judgements,
+        average_relevance=round(cr_avg, 4),
+        relevant_chunks_count=cr_count,
+        total_chunks=len(chunk_judgements),
+    )
+
+    gv = verdicts[f"T{idx}-GR"]
+    g_score = 1.0 if gv.is_pass else 0.0
+    ground_res = GroundednessResult(
+        claims=[
+            ClaimVerification(
+                claim=trace.reasoning[:200],
+                is_supported=gv.is_pass,
+                evidence=gv.reasoning,
+            )
+        ],
+        supported_claims_count=1 if gv.is_pass else 0,
+        total_claims_count=1,
+        groundedness_score=g_score,
+    )
+
+    av = verdicts[f"T{idx}-AR"]
+    a_score = 1.0 if av.is_pass else 0.0
+    ans_res = AnswerRelevanceResult(
+        relevance_score=a_score,
+        is_relevant=av.is_pass,
+        reasoning=av.reasoning,
+    )
+
+    triad_mean = (cr_avg + g_score + a_score) / 3.0
+    return RAGTriadResult(
+        context_relevance=ctx_res,
+        groundedness=ground_res,
+        answer_relevance=ans_res,
+        triad_mean_score=round(triad_mean, 4),
+        judge_model=str(getattr(runner.judge, "model", "mock")),
+        batch_size=runner.batch_size,
+        prompt_version=runner.prompt_version,
+    )
+
+
+async def evaluate_traces_batched(
+    traces: list[PipelineTrace],
+    runner: BatchJudgeRunner,
+    docs_by_trace: list[list[DocumentData]] | None = None,
+) -> list[RAGTriadResult]:
+    """Evaluate RAG triad across traces using mixed shuffled batches."""
+    items = build_triad_batch_items(traces, docs_by_trace=docs_by_trace)
+    verdicts = await runner.evaluate_items(items)
+    return [_assemble_trace_triad(idx, t, verdicts, runner) for idx, t in enumerate(traces)]

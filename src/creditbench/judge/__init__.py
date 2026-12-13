@@ -1,5 +1,11 @@
 """Judge infrastructure and RAG Triad evaluation."""
 
+from creditbench.judge.batch import (
+    DEFAULT_BATCH_SIZE,
+    BatchItemVerdict,
+    BatchJudgeItem,
+    BatchJudgeRunner,
+)
 from creditbench.judge.calibration import (
     compute_cohens_kappa,
     evaluate_split_calibration,
@@ -19,7 +25,11 @@ from creditbench.judge.triad import (
 
 __all__ = [
     "AnswerRelevanceMetric",
+    "BatchItemVerdict",
+    "BatchJudgeItem",
+    "BatchJudgeRunner",
     "ContextRelevanceMetric",
+    "DEFAULT_BATCH_SIZE",
     "GeminiJudgeClient",
     "GroundednessMetric",
     "JudgeClient",

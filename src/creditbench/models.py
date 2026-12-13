@@ -415,6 +415,9 @@ class RAGTriadResult(CamelModel):
     groundedness: GroundednessResult
     answer_relevance: AnswerRelevanceResult
     triad_mean_score: float
+    judge_model: str | None = None
+    batch_size: int | None = None
+    prompt_version: str | None = None
 
 
 class CalibrationMetricStats(CamelModel):
@@ -424,6 +427,9 @@ class CalibrationMetricStats(CamelModel):
     percent_agreement: float
     sample_size: int
     confusion_matrix: dict[str, dict[str, int]]
+    positive_count: int = 0
+    negative_count: int = 0
+    kappa_reliable: bool = True
 
 
 class CalibrationReport(CamelModel):
@@ -431,6 +437,10 @@ class CalibrationReport(CamelModel):
 
     dev_stats: dict[str, CalibrationMetricStats]
     heldout_stats: dict[str, CalibrationMetricStats]
+    overall_stats: dict[str, CalibrationMetricStats] = Field(default_factory=dict)
+    judge_model: str | None = None
+    batch_size: int | None = None
+    prompt_version: str | None = None
 
 
 class BiasProbeResult(CamelModel):

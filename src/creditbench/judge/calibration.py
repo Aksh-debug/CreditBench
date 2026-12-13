@@ -259,15 +259,25 @@ def evaluate_split_calibration(
                 j_labels.append(j_val)
 
             kappa, p_agree, cm = compute_cohens_kappa(h_labels, j_labels)
+            pos_count = sum(h_labels)
+            neg_count = len(h_labels) - pos_count
             stats_map[m_name] = CalibrationMetricStats(
                 cohens_kappa=kappa,
                 percent_agreement=p_agree,
                 sample_size=len(h_labels),
                 confusion_matrix=cm,
+                positive_count=pos_count,
+                negative_count=neg_count,
+                kappa_reliable=neg_count >= 5,
             )
         return stats_map
 
     dev_stats = _calc_stats(dev_items)
     heldout_stats = _calc_stats(heldout_items)
+    overall_stats = _calc_stats(labeled_items)
 
-    return CalibrationReport(dev_stats=dev_stats, heldout_stats=heldout_stats)
+    return CalibrationReport(
+        dev_stats=dev_stats,
+        heldout_stats=heldout_stats,
+        overall_stats=overall_stats,
+    )

@@ -8,13 +8,14 @@ from pathlib import Path
 from typing import Any, TypeVar
 
 import httpx
-from pydantic import BaseModel
+from pydantic import BaseModel, TypeAdapter
 from tenacity import AsyncRetrying, retry_if_exception_type, stop_after_attempt, wait_exponential
 
 from creditbench.config import Settings, get_settings
 from creditbench.exceptions import (
     SUTAuthError,
     SUTConnectionError,
+    SUTDailyLimitError,
     SUTResponseError,
     SUTTimeoutError,
 )
@@ -22,7 +23,15 @@ from creditbench.judge.protocol import JudgeClient
 
 T = TypeVar("T", bound=BaseModel)
 
-JUDGE_PROMPT_VERSION = "v2"
+JUDGE_PROMPT_VERSION = "v3-batch"
+
+
+def is_daily_quota_429(status_code: int, response_text: str) -> bool:
+    """Return True if an HTTP 429 response indicates a daily quota exhaustion."""
+    if status_code != 429:
+        return False
+    lower = response_text.lower()
+    return "per day" in lower or "perday" in lower
 
 
 class BaseCachedJudgeClient:
@@ -78,18 +87,8 @@ class GeminiJudgeClient(BaseCachedJudgeClient, JudgeClient):
         self.model = model or self.settings.judge_model
         self.client = httpx.AsyncClient(timeout=self.settings.judge_timeout_seconds)
 
-    async def evaluate_structured(
-        self,
-        prompt: str,
-        response_model: type[T],
-        temperature: float = 0.0,
-    ) -> T:
-        """Call Gemini API with structured response schema and return validated Pydantic model."""
-        cache_path = self._get_cache_path(self.model, prompt, response_model.__name__)
-        cached = self._read_cache(cache_path)
-        if cached is not None:
-            return response_model.model_validate(cached)
-
+    async def _post_generate_content(self, payload: dict[str, Any]) -> tuple[str, int, str]:
+        """Post a generateContent request with retries on transient errors only."""
         if not self.api_key:
             raise SUTAuthError("GEMINI_API_KEY / judge_api_key is required for GeminiJudgeClient")
 
@@ -97,17 +96,6 @@ class GeminiJudgeClient(BaseCachedJudgeClient, JudgeClient):
             f"https://generativelanguage.googleapis.com/v1beta/models/"
             f"{self.model}:generateContent?key={self.api_key}"
         )
-
-        schema = response_model.model_json_schema()
-        payload = {
-            "contents": [{"parts": [{"text": prompt}]}],
-            "generationConfig": {
-                "temperature": temperature,
-                "responseMimeType": "application/json",
-                "responseSchema": schema,
-            },
-        }
-
         retrying = AsyncRetrying(
             stop=stop_after_attempt(9),
             wait=wait_exponential(multiplier=10.0, min=10.0, max=120.0),
@@ -126,6 +114,14 @@ class GeminiJudgeClient(BaseCachedJudgeClient, JudgeClient):
 
                 if res.status_code in (401, 403):
                     raise SUTAuthError(f"Gemini API auth failed: {res.text}")
+                if is_daily_quota_429(res.status_code, res.text):
+                    raise SUTDailyLimitError(
+                        "Gemini daily quota exhausted",
+                        provider="Gemini",
+                        reset_in="24h (daily quota)",
+                        status_code=429,
+                        response_body=res.text,
+                    )
                 if res.status_code in (429, 500, 502, 503, 504):
                     raise SUTConnectionError(
                         f"Gemini transient error (status: {res.status_code}): {res.text}"
@@ -139,18 +135,77 @@ class GeminiJudgeClient(BaseCachedJudgeClient, JudgeClient):
 
                 data = res.json()
                 try:
-                    candidate = data["candidates"][0]["content"]["parts"][0]["text"]
-                    parsed_json = json.loads(candidate)
-                    parsed_with_meta = {**parsed_json, "judge_model": self.model}
-                    self._write_cache(cache_path, parsed_with_meta)
-                    return response_model.model_validate(parsed_json)
+                    candidate: str = data["candidates"][0]["content"]["parts"][0]["text"]
+                    return candidate, res.status_code, res.text
                 except Exception as e:
-                    err_msg = f"Failed parsing Gemini structured response: {data}"
                     raise SUTResponseError(
-                        err_msg, status_code=res.status_code, response_body=res.text
+                        f"Failed extracting Gemini response text: {data}",
+                        status_code=res.status_code,
+                        response_body=res.text,
                     ) from e
 
         raise SUTResponseError("Exhausted retries calling Gemini judge", status_code=500)
+
+    async def evaluate_structured(
+        self,
+        prompt: str,
+        response_model: type[T],
+        temperature: float = 0.0,
+    ) -> T:
+        """Call Gemini API with structured response schema and return validated Pydantic model."""
+        cache_path = self._get_cache_path(self.model, prompt, response_model.__name__)
+        cached = self._read_cache(cache_path)
+        if cached is not None:
+            return response_model.model_validate(cached)
+
+        payload = {
+            "contents": [{"parts": [{"text": prompt}]}],
+            "generationConfig": {
+                "temperature": temperature,
+                "responseMimeType": "application/json",
+                "responseSchema": response_model.model_json_schema(),
+            },
+        }
+        candidate, status_code, raw_text = await self._post_generate_content(payload)
+        try:
+            parsed_json = json.loads(candidate)
+            parsed_with_meta = {**parsed_json, "judge_model": self.model}
+            self._write_cache(cache_path, parsed_with_meta)
+            return response_model.model_validate(parsed_json)
+        except Exception as e:
+            raise SUTResponseError(
+                f"Failed parsing Gemini structured response: {candidate}",
+                status_code=status_code,
+                response_body=raw_text,
+            ) from e
+
+    async def evaluate_structured_array(
+        self,
+        prompt: str,
+        item_schema: dict[str, Any],
+        item_model: type[T],
+        temperature: float = 0.0,
+    ) -> list[T]:
+        """Call Gemini API expecting a JSON array validated against item_model (no batch cache)."""
+        payload = {
+            "contents": [{"parts": [{"text": prompt}]}],
+            "generationConfig": {
+                "temperature": temperature,
+                "responseMimeType": "application/json",
+                "responseSchema": item_schema,
+            },
+        }
+        candidate, status_code, raw_text = await self._post_generate_content(payload)
+        try:
+            parsed_json = json.loads(candidate)
+            adapter = TypeAdapter(list[item_model])  # type: ignore[valid-type]
+            return adapter.validate_python(parsed_json)
+        except Exception as e:
+            raise SUTResponseError(
+                f"Failed parsing Gemini batch array response: {candidate}",
+                status_code=status_code,
+                response_body=raw_text,
+            ) from e
 
 
 class MockJudgeClient(JudgeClient):
@@ -196,3 +251,18 @@ class MockJudgeClient(JudgeClient):
                 dummy_data[prop] = "Mock evaluation reasoning"
 
         return response_model.model_validate(dummy_data)
+
+    async def evaluate_structured_array(
+        self,
+        prompt: str,
+        item_schema: dict[str, Any],
+        item_model: type[T],
+        temperature: float = 0.0,
+    ) -> list[T]:
+        """Return predefined or empty list of item_model for offline batch testing."""
+        _ = (prompt, item_schema, temperature)
+        if item_model.__name__ in self.default_responses:
+            val = self.default_responses[item_model.__name__]
+            if isinstance(val, list):
+                return [item_model.model_validate(v.model_dump()) for v in val]
+        return []

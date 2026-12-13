@@ -19,16 +19,21 @@ from creditbench.datasets.loader import load_golden_dataset, select_cases_by_ids
 from creditbench.datasets.sampling import stratified_sample
 from creditbench.exceptions import SUTDailyLimitError, SUTUnreachableCircuitError
 from creditbench.gates import evaluate_gates
+from creditbench.judge.batch import DEFAULT_BATCH_SIZE, BatchJudgeItem, BatchJudgeRunner
 from creditbench.judge.calibration import (
     evaluate_split_calibration,
     export_annotation_sheet_csv,
     load_annotation_sheet_csv,
     sample_for_human_annotation,
 )
-from creditbench.judge.client import GeminiJudgeClient, MockJudgeClient
+from creditbench.judge.client import JUDGE_PROMPT_VERSION, GeminiJudgeClient, MockJudgeClient
 from creditbench.judge.probes import probe_length_bias, probe_order_bias
 from creditbench.judge.protocol import JudgeClient
-from creditbench.judge.triad import RAGTriadEvaluator
+from creditbench.judge.triad import (
+    RAGTriadEvaluator,
+    build_triad_batch_items,
+    evaluate_traces_batched,
+)
 from creditbench.models import (
     ApplicationData,
     CaseEvalResult,
@@ -36,6 +41,7 @@ from creditbench.models import (
     DocumentType,
     ExtractedData,
     PipelineInput,
+    PipelineTrace,
     RunMetadata,
     RunRecord,
 )
@@ -818,6 +824,32 @@ def judge_sample(
     )
 
 
+def _sheet_row_to_batch_item(it: dict[str, str]) -> BatchJudgeItem:
+    """Convert a labelling sheet CSV row to a BatchJudgeItem."""
+    item_id = it.get("item_id", "")
+    metric = it.get("metric", "general")
+    if "question" in it and "context" in it and "subject" in it:
+        return BatchJudgeItem(
+            item_id=item_id,
+            metric=metric,
+            question=it.get("question", ""),
+            context=it.get("context", ""),
+            subject=it.get("subject", ""),
+        )
+    context = (
+        f"Applicant: {it.get('applicant', '')}\n"
+        f"Loan Request: {it.get('loan_request', '')}"
+    )
+    subject = f"{it.get('subject_title', '')}: {it.get('subject_content', '')}"
+    return BatchJudgeItem(
+        item_id=item_id,
+        metric=metric,
+        question=f"Does this item pass the quality criteria for '{metric}'?",
+        context=context,
+        subject=subject,
+    )
+
+
 @judge_app.command("predict")
 def judge_predict(
     sheet: str = typer.Option(
@@ -828,12 +860,13 @@ def judge_predict(
         "--output",
         help="Output path for judge predictions JSON",
     ),
+    batch_size: int = typer.Option(
+        DEFAULT_BATCH_SIZE, "--batch-size", help="Max items per batched judge request"
+    ),
 ) -> None:
     """Generate judge predictions for items in the human labelling sheet."""
     import json
     from pathlib import Path
-
-    from pydantic import BaseModel
 
     settings = get_settings()
     if not settings.judge_api_key:
@@ -853,62 +886,57 @@ def judge_predict(
         raise typer.Exit(code=1)
 
     judge = GeminiJudgeClient(settings=settings)
+    runner = BatchJudgeRunner(
+        judge=judge,
+        batch_size=batch_size,
+        seed=42,
+        prompt_version=JUDGE_PROMPT_VERSION,
+    )
+    batch_items = [_sheet_row_to_batch_item(it) for it in items]
+    cached_count, uncached_count, est_requests = runner.estimate_requests(batch_items)
 
-    class _ItemJudgment(BaseModel):
-        reasoning: str
-        is_pass: bool
+    console.print(
+        f"[bold cyan]Judge Model: {settings.judge_model} | "
+        f"Batch Size: {runner.batch_size} | Prompt Version: {runner.prompt_version}[/bold cyan]"
+    )
+    console.print(
+        f"[cyan]Estimated judge requests: {est_requests} "
+        f"({uncached_count} uncached / {len(batch_items)} items, {cached_count} cached)[/cyan]"
+    )
+
+    completed_count = cached_count
+
+    def _on_progress(done: int, total: int) -> None:
+        nonlocal completed_count
+        completed_count = done
+        console.print(f"[{done}/{total}] items judged", markup=False)
 
     async def _predict() -> None:
-        console.print(
-            f"[bold cyan]Scoring {len(items)} calibration items with judge...[/bold cyan]"
-        )
-        predictions: dict[str, int] = {}
-        total_items = len(items)
-        for idx, it in enumerate(items, 1):
-            item_id = it.get("item_id", "")
-            metric = it.get("metric", "general")
-            if "question" in it and "context" in it and "subject" in it:
-                question = it.get("question", "")
-                context = it.get("context", "")
-                subject = it.get("subject", "")
-                prompt = (
-                    f"You are an expert credit underwriting judge evaluating '{metric}'.\n\n"
-                    f"Question: {question}\n\n"
-                    f"Context:\n{context}\n\n"
-                    f"Subject:\n{subject}\n\n"
-                    f"Return is_pass=True for yes (1), or is_pass=False for no (0), "
-                    f"with concise reasoning."
-                )
-            else:
-                applicant = it.get("applicant", "")
-                loan_request = it.get("loan_request", "")
-                subj_title = it.get("subject_title", "")
-                subj_content = it.get("subject_content", "")
-                prompt = (
-                    f"You are an expert credit underwriting judge evaluating a RAG pipeline item "
-                    f"for {metric}.\n"
-                    f"Applicant: {applicant}\n"
-                    f"Loan Request: {loan_request}\n"
-                    f"Subject: {subj_title}\n"
-                    f"Content: {subj_content}\n\n"
-                    f"Does this item pass the quality criteria for '{metric}'? "
-                    f"Return is_pass=True for Pass, or is_pass=False for Fail, "
-                    f"with concise reasoning."
-                )
-            res = await judge.evaluate_structured(prompt, _ItemJudgment)
-            predictions[item_id] = 1 if res.is_pass else 0
-            console.print(f"[{idx}/{total_items}] {item_id} done", markup=False)
-
+        verdicts = await runner.evaluate_items(batch_items, on_progress=_on_progress)
+        predictions = {
+            it.item_id: (1 if verdicts[it.item_id].is_pass else 0)
+            for it in batch_items
+            if it.item_id in verdicts
+        }
+        payload = {
+            "judge_model": settings.judge_model,
+            "batch_size": runner.batch_size,
+            "prompt_version": runner.prompt_version,
+            "predictions": predictions,
+        }
         out_path = Path(output)
         out_path.parent.mkdir(parents=True, exist_ok=True)
         with open(out_path, "w", encoding="utf-8") as f:
-            json.dump(predictions, f, indent=2)
+            json.dump(payload, f, indent=2)
 
         console.print(
             f"[bold green]✓ Saved {len(predictions)} judge predictions to {out_path}[/bold green]"
         )
 
-    asyncio.run(_predict())
+    try:
+        asyncio.run(_predict())
+    except SUTDailyLimitError as exc:
+        _pause_and_exit_75(exc, "judge-predict", completed_count, len(batch_items))
 
 
 @judge_app.command("calibrate")
@@ -979,12 +1007,18 @@ def judge_calibrate(
         raise typer.Exit(code=1) from e
 
     judge_preds: dict[str, int] = {}
+    pred_model: str | None = None
+    pred_batch_size: int | None = None
+    pred_prompt_version: str | None = None
     if (
         isinstance(raw_preds, dict)
         and "predictions" in raw_preds
         and isinstance(raw_preds["predictions"], dict)
     ):
         raw_map = raw_preds["predictions"]
+        pred_model = raw_preds.get("judge_model")
+        pred_batch_size = raw_preds.get("batch_size")
+        pred_prompt_version = raw_preds.get("prompt_version")
     elif isinstance(raw_preds, dict):
         raw_map = raw_preds
     else:
@@ -1015,30 +1049,49 @@ def judge_calibrate(
 
     try:
         report = evaluate_split_calibration(items, judge_preds, dev_ratio=dev_ratio)
+        report.judge_model = pred_model
+        report.batch_size = pred_batch_size
+        report.prompt_version = pred_prompt_version
     except ValueError as ve:
         console.print(f"[bold red]❌ Calibration error: {ve}[/bold red]")
         raise typer.Exit(code=1) from ve
+
+    if pred_model or pred_batch_size or pred_prompt_version:
+        console.print(
+            f"[bold cyan]Judge Model: {pred_model or 'unknown'} | "
+            f"Batch Size: {pred_batch_size or 'N/A'} | "
+            f"Prompt Version: {pred_prompt_version or 'N/A'}[/bold cyan]"
+        )
 
     table = Table(
         title=f"Judge Calibration Report — agreement with {annotator} (Cohen's κ)"
     )
     table.add_column("Metric", style="cyan")
-    table.add_column("Dev Kappa (κ)", justify="center", style="yellow")
-    table.add_column("Dev Agreement", justify="center")
-    table.add_column("Held-Out Kappa (κ)", justify="center", style="bold green")
-    table.add_column("Held-Out Agreement", justify="center")
-    table.add_column("Held-Out N", justify="center")
+    table.add_column("N", justify="center")
+    table.add_column("Agreement", justify="center")
+    table.add_column("Kappa (κ)", justify="center", style="bold green")
+    table.add_column("Label Balance (+ / -)", justify="center")
+    table.add_column("Note", justify="center", style="yellow")
+    table.add_column("Dev κ", justify="center")
+    table.add_column("Held-Out κ", justify="center")
 
-    all_metrics = set(report.dev_stats.keys()) | set(report.heldout_stats.keys())
+    all_metrics = (
+        set(report.overall_stats.keys())
+        | set(report.dev_stats.keys())
+        | set(report.heldout_stats.keys())
+    )
     for m in sorted(all_metrics):
+        ov = report.overall_stats.get(m)
         d = report.dev_stats.get(m)
         h = report.heldout_stats.get(m)
+        n_str = str(ov.sample_size) if ov else "0"
+        agree_str = f"{ov.percent_agreement * 100:.1f}%" if ov else "N/A"
+        kappa_str = f"{ov.cohens_kappa:.3f}" if ov else "N/A"
+        bal_str = f"{ov.positive_count} / {ov.negative_count}" if ov else "0 / 0"
+        note_str = "kappa not reliable (<5 neg)" if (ov and not ov.kappa_reliable) else "ok"
         d_k = f"{d.cohens_kappa:.3f}" if d else "N/A"
-        d_a = f"{d.percent_agreement * 100:.1f}%" if d else "N/A"
         h_k = f"{h.cohens_kappa:.3f}" if h else "N/A"
-        h_a = f"{h.percent_agreement * 100:.1f}%" if h else "N/A"
-        h_n = str(h.sample_size) if h else "0"
-        table.add_row(m, d_k, d_a, h_k, h_a, h_n)
+        table.add_row(m, n_str, agree_str, kappa_str, bal_str, note_str, d_k, h_k)
 
     console.print(table)
 
@@ -1139,17 +1192,58 @@ def judge_probe_bias(
 def judge_eval_triad(
     run_id: str = typer.Option("v1-baseline", "--run-id", help="Run identifier to evaluate"),
     cases: int | None = typer.Option(None, "--cases", help="Limit cases evaluated"),
+    case_ids_file: str | None = typer.Option(
+        None,
+        "--case-ids-file",
+        help="File of case IDs to evaluate (defaults to data/golden/v1/triad20.txt if present)",
+    ),
+    batch_size: int = typer.Option(
+        DEFAULT_BATCH_SIZE, "--batch-size", help="Max items per batched judge request"
+    ),
+    output: str | None = typer.Option(
+        None, "--output", help="Optional JSON path to save triad results and metadata"
+    ),
 ) -> None:
     """Evaluate RAG Triad (Context Relevance, Groundedness, Answer Relevance) on a run."""
+    import json
+    from pathlib import Path
+
     settings = get_settings()
     store = RunStore(runs_dir=settings.runs_dir)
 
     try:
         record = store.load(run_id)
-        traces = record.traces[:cases] if cases else record.traces
+        traces = list(record.traces)
     except Exception as e:
         console.print(f"[bold red]❌ Run '{run_id}' not found.[/bold red]")
         raise typer.Exit(code=1) from e
+
+    default_triad20 = Path("data/golden/v1/triad20.txt")
+    ids_path = (
+        Path(case_ids_file)
+        if case_ids_file is not None
+        else (default_triad20 if cases is None and default_triad20.exists() else None)
+    )
+    if ids_path is not None:
+        if not ids_path.exists():
+            console.print(f"[bold red]❌ Case IDs file not found: {ids_path}[/bold red]")
+            raise typer.Exit(code=1)
+        wanted_ids = {
+            line.strip()
+            for line in ids_path.read_text(encoding="utf-8").splitlines()
+            if line.strip()
+        }
+        if record.case_results:
+            matched_traces: list[PipelineTrace] = []
+            for cr in record.case_results:
+                cid = cr.get("caseId") or cr.get("case_id")
+                raw_trace = cr.get("e2eTrace") or cr.get("e2e_trace")
+                if cid in wanted_ids and raw_trace is not None:
+                    matched_traces.append(PipelineTrace.model_validate(raw_trace))
+            traces = matched_traces
+
+    if cases is not None:
+        traces = traces[:cases]
 
     if not traces:
         console.print(f"[bold red]❌ Run '{run_id}' has no traces to evaluate.[/bold red]")
@@ -1161,26 +1255,44 @@ def judge_eval_triad(
         )
         raise typer.Exit(code=1)
 
-    judge: JudgeClient = GeminiJudgeClient(settings=settings)
-    triad_eval = RAGTriadEvaluator(judge)
+    judge = GeminiJudgeClient(settings=settings)
+    runner = BatchJudgeRunner(
+        judge=judge,
+        batch_size=batch_size,
+        seed=42,
+        prompt_version=JUDGE_PROMPT_VERSION,
+    )
+    docs_by_trace = [
+        [DocumentData(type=DocumentType.OTHER, file_name="doc.txt", raw_text=t.reasoning)]
+        for t in traces
+    ]
+    batch_items = build_triad_batch_items(traces, docs_by_trace=docs_by_trace)
+    cached_count, uncached_count, est_requests = runner.estimate_requests(batch_items)
+
+    console.print(
+        f"[bold cyan]Evaluating RAG triad on {len(traces)} traces | "
+        f"Judge Model: {settings.judge_model} | Batch Size: {runner.batch_size} | "
+        f"Prompt Version: {runner.prompt_version}[/bold cyan]"
+    )
+    console.print(
+        f"[cyan]Estimated judge requests: {est_requests} "
+        f"({uncached_count} uncached / {len(batch_items)} items, {cached_count} cached)[/cyan]"
+    )
 
     async def _eval() -> None:
-        console.print(f"[bold cyan]Evaluating RAG triad on {len(traces)} traces...[/bold cyan]")
-        results = []
-        for t in traces:
-            # Reconstruct document payloads from input
-            docs = [
-                DocumentData(type=DocumentType.OTHER, file_name="doc.txt", raw_text=t.reasoning)
-            ]
-            triad_res = await triad_eval.evaluate_trace(t, docs)
-            results.append(triad_res)
+        results = await evaluate_traces_batched(traces, runner=runner, docs_by_trace=docs_by_trace)
 
         avg_ctx = sum(r.context_relevance.average_relevance for r in results) / len(results)
         avg_ground = sum(r.groundedness.groundedness_score for r in results) / len(results)
         avg_ans = sum(r.answer_relevance.relevance_score for r in results) / len(results)
         avg_triad = sum(r.triad_mean_score for r in results) / len(results)
 
-        table = Table(title=f"RAG Triad Evaluation Results — {run_id}")
+        table = Table(
+            title=(
+                f"RAG Triad Evaluation Results — {run_id} "
+                f"({settings.judge_model}, batch={runner.batch_size}, {runner.prompt_version})"
+            )
+        )
         table.add_column("Triad Dimension", style="cyan")
         table.add_column("Average Score", justify="center", style="bold green")
         table.add_row("Context Relevance", f"{avg_ctx * 100:.1f}%")
@@ -1189,7 +1301,31 @@ def judge_eval_triad(
         table.add_row("RAG Triad Mean Score", f"{avg_triad * 100:.1f}%")
         console.print(table)
 
-    asyncio.run(_eval())
+        if output is not None:
+            out_path = Path(output)
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+            payload = {
+                "run_id": run_id,
+                "judge_model": settings.judge_model,
+                "batch_size": runner.batch_size,
+                "prompt_version": runner.prompt_version,
+                "traces_evaluated": len(results),
+                "averages": {
+                    "context_relevance": round(avg_ctx, 4),
+                    "groundedness": round(avg_ground, 4),
+                    "answer_relevance": round(avg_ans, 4),
+                    "triad_mean_score": round(avg_triad, 4),
+                },
+                "results": [r.model_dump(by_alias=True) for r in results],
+            }
+            with open(out_path, "w", encoding="utf-8") as f:
+                json.dump(payload, f, indent=2)
+            console.print(f"[bold green]✓ Saved triad results to {out_path}[/bold green]")
+
+    try:
+        asyncio.run(_eval())
+    except SUTDailyLimitError as exc:
+        _pause_and_exit_75(exc, run_id, cached_count, len(batch_items))
 
 
 def _fmt_elapsed_compact(secs: float) -> str:
