@@ -135,7 +135,16 @@ class GeminiJudgeClient(BaseCachedJudgeClient, JudgeClient):
 
                 data = res.json()
                 try:
-                    candidate: str = data["candidates"][0]["content"]["parts"][0]["text"]
+                    parts = data["candidates"][0]["content"]["parts"]
+                    text_parts = [p["text"] for p in parts if isinstance(p, dict) and "text" in p]
+                    candidate = text_parts[-1]
+                    for part_text in reversed(text_parts):
+                        try:
+                            json.loads(part_text)
+                            candidate = part_text
+                            break
+                        except json.JSONDecodeError:
+                            continue
                     return candidate, res.status_code, res.text
                 except Exception as e:
                     raise SUTResponseError(
