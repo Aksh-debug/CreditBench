@@ -21,7 +21,7 @@
     "category": "foir",
     "applicable_product": "UNSECURED_PERSONAL_LOAN",
     "is_distractor": false,
-    "content": "Fixed Obligation to Income Ratio (FOIR) including the proposed EMI must not exceed 45.0% of verified net monthly income for self-employed applicants. FOIR is computed as: FOIR = (Existing Monthly Obligations + Proposed EMI) / Net Monthly Income. Applications where self-employed FOIR exceeds 45.0% must be declined, unless compensating factors (average bank balance >= 4x proposed EMI and CIBIL score >= 750) justify a recommendation of REVIEW."
+    "content": "Fixed Obligation to Income Ratio (FOIR) including the proposed EMI must not exceed 45.0% of verified net monthly income for self-employed applicants. FOIR is computed as: FOIR = (Existing Monthly Obligations + Proposed EMI) / Net Monthly Income. Applications where self-employed FOIR exceeds 45.0% must be declined, unless compensating factors (FOIR at most 5.0 points above the ceiling, average bank balance > 3x proposed EMI, CIBIL score >= 750, and zero bounced payments) justify a recommendation of REVIEW."
   },
   {
     "clause_id": "POL-FOIR-003",
