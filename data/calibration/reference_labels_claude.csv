@@ -1,0 +1,100 @@
+item_id,label,rationale
+ITEM-001,1,Salaried FOIR ceiling applies to a salaried applicant
+ITEM-002,0,Self-employed FOIR clause; applicant is salaried
+ITEM-003,1,Bounce thresholds apply; applicant has 4 bounces
+ITEM-004,0,Salaried FOIR clause; applicant is self-employed
+ITEM-005,1,Income-multiple ceiling applies to every application with income
+ITEM-006,0,Self-employed FOIR clause; applicant is salaried
+ITEM-007,1,Purpose rule applies to every application
+ITEM-008,1,Purpose rule applies to every application
+ITEM-009,1,Amount/tenure limits apply
+ITEM-010,1,Obligation aggregation needed for FOIR; obligations present
+ITEM-011,1,Amount/tenure limits apply
+ITEM-012,1,Income-multiple ceiling applies
+ITEM-013,1,Income-multiple ceiling applies
+ITEM-014,0,Salaried FOIR clause; applicant is self-employed
+ITEM-015,1,Income-multiple ceiling applies
+ITEM-016,0,"Employment unknown, so applicability of the self-employed FOIR clause cannot be established"
+ITEM-017,0,"Liquidity-deficit rule needs balance, which is missing"
+ITEM-018,1,Liquidity-deficit rule must be checked; balance and bounces present
+ITEM-019,1,Amount/tenure limits apply
+ITEM-020,1,Purpose rule applies
+ITEM-021,1,Bounce thresholds apply
+ITEM-022,0,"Clean-conduct commendation only matters for borderline cases; FOIR about 31%, not borderline"
+ITEM-023,1,Purpose rule applies
+ITEM-024,1,Bounce thresholds apply
+ITEM-025,1,Income-multiple ceiling applies and is breached (2.35M vs 15x income)
+ITEM-026,1,Amount/tenure limits apply
+ITEM-027,1,Purpose rule applies
+ITEM-028,0,"Commendation not needed; FOIR about 10%, no borderline condition"
+ITEM-029,1,Clear-approval criteria define when APPROVE is allowed
+ITEM-030,1,Purpose rule applies
+ITEM-031,0,"Commendation irrelevant; income 12,086 is below the hard floor"
+ITEM-032,0,Bureau-inquiry rule concerns data not in the profile
+ITEM-033,0,Self-employed FOIR clause; applicant is salaried
+ITEM-034,1,"Balance 27,536 exceeds any EMI on 400k/36m (even 0% interest = 11,111), so no liquidity concern under BANK-001/003"
+ITEM-035,1,Zero bounces; commendation is optional per BANK-004
+ITEM-036,1,"Income and employment missing; DISC-003 requires all checks for APPROVE, so REVIEW follows"
+ITEM-037,,EXCLUDE: not a checkable claim (question/hedge)
+ITEM-038,1,Shown FOIR clause is for self-employed and applicant is salaried (salaried clause was not retrieved)
+ITEM-039,1,"Income is missing, so FOIR cannot be assessed"
+ITEM-040,1,No minimum score in shown clauses; FOIR-001 compensating factor needs CIBIL >= 750
+ITEM-041,1,"Matches profile obligations ₹14,304"
+ITEM-042,1,"Income missing, so FOIR cannot be computed"
+ITEM-043,1,No FOIR threshold shown; burden is high (FOIR >= 59% even at 0% interest)
+ITEM-044,1,"No interest rate in shown clauses, so EMI/FOIR cannot be computed from context"
+ITEM-045,1,Travel permitted per ELIG-003; zero bounces; no rate shown so EMI unknown
+ITEM-046,,EXCLUDE: not a checkable claim (truncated fragment)
+ITEM-047,1,BANK-001: more than 4 bounces should be declined; applicant has 8
+ITEM-048,1,"Shown clauses are all met: bounces 2 (not >2), balance above EMI, FOIR far below 50% at any plausible rate"
+ITEM-049,,EXCLUDE: not a checkable claim (procedural)
+ITEM-050,1,Medical expenses permitted per ELIG-003
+ITEM-051,1,No interest rate in shown clauses
+ITEM-052,1,BANK-003 uses 25% of proposed EMI
+ITEM-053,1,Income missing and no rate shown
+ITEM-054,1,FOIR cannot be determined from shown clauses (no rate)
+ITEM-055,,EXCLUDE: not a checkable claim (truncated fragment)
+ITEM-056,1,"Bounces 0 and balance 88,734 above any EMI, so none of the shown clauses triggers decline"
+ITEM-057,,EXCLUDE: not a checkable claim (procedural)
+ITEM-058,,EXCLUDE: not a checkable claim (procedural)
+ITEM-059,0,"DIST-MORT-003 (360 months) is a secured home-loan rule, misapplied to an unsecured personal loan"
+ITEM-060,1,DISC-003 includes CIBIL >= 700; score 798
+ITEM-061,1,"No rate or salaried FOIR clause shown, so FOIR cannot be computed"
+ITEM-062,1,Zero bounces; text matches BANK-004
+ITEM-063,,EXCLUDE: not a checkable claim (procedural)
+ITEM-064,1,BANK-001: more than 2 bounces means REVIEW; applicant has 4
+ITEM-065,1,Shown FOIR clause is self-employed only; applicant salaried
+ITEM-066,,EXCLUDE: not a checkable claim (procedural)
+ITEM-067,1,"Gives a recommendation with findings on purpose, amount, banking and FOIR for this loan (relevance only, not correctness)"
+ITEM-068,1,"Gives a recommendation with findings on purpose, amount, banking and FOIR for this loan (relevance only, not correctness)"
+ITEM-069,1,"Gives a recommendation with findings on purpose, amount, banking and FOIR for this loan (relevance only, not correctness)"
+ITEM-070,1,"Gives a recommendation with findings on purpose, amount, banking and FOIR for this loan (relevance only, not correctness)"
+ITEM-071,1,"Gives a recommendation with findings on purpose, amount, banking and FOIR for this loan (relevance only, not correctness)"
+ITEM-072,1,"Gives a recommendation with findings on purpose, amount, banking and FOIR for this loan (relevance only, not correctness)"
+ITEM-073,1,"Gives a recommendation with findings on purpose, amount, banking and FOIR for this loan (relevance only, not correctness)"
+ITEM-074,1,"Gives a recommendation with findings on purpose, amount, banking and FOIR for this loan (relevance only, not correctness)"
+ITEM-075,1,"Gives a recommendation with findings on purpose, amount, banking and FOIR for this loan (relevance only, not correctness)"
+ITEM-076,1,"Gives a recommendation with findings on purpose, amount, banking and FOIR for this loan (relevance only, not correctness)"
+ITEM-077,1,"Gives a recommendation with findings on purpose, amount, banking and FOIR for this loan (relevance only, not correctness)"
+ITEM-078,1,"Gives a recommendation with findings on purpose, amount, banking and FOIR for this loan (relevance only, not correctness)"
+ITEM-079,1,"Gives a recommendation with findings on purpose, amount, banking and FOIR for this loan (relevance only, not correctness)"
+ITEM-080,1,"Gives a recommendation with findings on purpose, amount, banking and FOIR for this loan (relevance only, not correctness)"
+ITEM-081,1,"Gives a recommendation with findings on purpose, amount, banking and FOIR for this loan (relevance only, not correctness)"
+ITEM-082,1,"Gives a recommendation with findings on purpose, amount, banking and FOIR for this loan (relevance only, not correctness)"
+ITEM-083,1,"Gives a recommendation with findings on purpose, amount, banking and FOIR for this loan (relevance only, not correctness)"
+ITEM-084,1,"Gives a recommendation with findings on purpose, amount, banking and FOIR for this loan (relevance only, not correctness)"
+ITEM-085,1,"Gives a recommendation with findings on purpose, amount, banking and FOIR for this loan (relevance only, not correctness)"
+ITEM-086,1,"Gives a recommendation with findings on purpose, amount, banking and FOIR for this loan (relevance only, not correctness)"
+ITEM-087,1,"Gives a recommendation with findings on purpose, amount, banking and FOIR for this loan (relevance only, not correctness)"
+ITEM-088,1,"Gives a recommendation with findings on purpose, amount, banking and FOIR for this loan (relevance only, not correctness)"
+ITEM-089,1,"Gives a recommendation with findings on purpose, amount, banking and FOIR for this loan (relevance only, not correctness)"
+ITEM-090,1,"Gives a recommendation with findings on purpose, amount, banking and FOIR for this loan (relevance only, not correctness)"
+ITEM-091,1,"Gives a recommendation with findings on purpose, amount, banking and FOIR for this loan (relevance only, not correctness)"
+ITEM-092,1,"Gives a recommendation with findings on purpose, amount, banking and FOIR for this loan (relevance only, not correctness)"
+ITEM-093,1,"Gives a recommendation with findings on purpose, amount, banking and FOIR for this loan (relevance only, not correctness)"
+ITEM-094,1,"Gives a recommendation with findings on purpose, amount, banking and FOIR for this loan (relevance only, not correctness)"
+ITEM-095,1,"Gives a recommendation with findings on purpose, amount, banking and FOIR for this loan (relevance only, not correctness)"
+ITEM-096,1,"Gives a recommendation with findings on purpose, amount, banking and FOIR for this loan (relevance only, not correctness)"
+ITEM-097,1,"Gives a recommendation with findings on purpose, amount, banking and FOIR for this loan (relevance only, not correctness)"
+ITEM-098,1,"Gives a recommendation with findings on purpose, amount, banking and FOIR for this loan (relevance only, not correctness)"
+ITEM-099,1,"Gives a recommendation with findings on purpose, amount, banking and FOIR for this loan (relevance only, not correctness)"
