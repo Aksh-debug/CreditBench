@@ -34,7 +34,7 @@ def _evaluate_subset(
 def evaluate_retrieval(
     gold_clause_ids: list[str],
     retrieved_chunks: list[RetrievedChunkData] | list[str],
-    k: int = 4,
+    k: int | None = None,
     decisive_clause_ids: list[str] | None = None,
     supporting_clause_ids: list[str] | None = None,
 ) -> RetrievalEvalResult:
@@ -43,24 +43,28 @@ def evaluate_retrieval(
     Args:
         gold_clause_ids: List of ground-truth policy clause IDs applicable to the case.
         retrieved_chunks: List of RetrievedChunkData models or string identifiers in rank order.
-        k: Cutoff rank for evaluation (default: 4).
+        k: Cutoff rank for evaluation (defaults to len(retrieved_chunks) or 4 if empty).
         decisive_clause_ids: Optional list of clauses determining this case's outcome.
         supporting_clause_ids: Optional list of supporting clauses verified/satisfied.
 
     Returns:
-        Structured RetrievalEvalResult with recall, precision, MRR, and hit indicator.
+        Structured RetrievalEvalResult with recall, precision, MRR, @4 metrics, and hit indicator.
     """
     gold_set = {gid.strip().upper() for gid in gold_clause_ids if gid.strip()}
+    effective_k = k if k is not None else (len(retrieved_chunks) if retrieved_chunks else 4)
 
-    top_chunks: list[RetrievedChunkData | str] = list(retrieved_chunks[:k])
+    top_chunks: list[RetrievedChunkData | str] = list(retrieved_chunks[:effective_k])
+    top_4_chunks: list[RetrievedChunkData | str] = list(retrieved_chunks[:4])
     gold_count = len(gold_set)
     retrieved_count = len(top_chunks)
 
     dec_rec, dec_prec, dec_hit = None, None, None
+    dec_hit_4: bool | None = None
     if decisive_clause_ids is not None:
         dec_rec, dec_prec, dec_hit = _evaluate_subset(
             decisive_clause_ids, top_chunks, retrieved_count
         )
+        _, _, dec_hit_4 = _evaluate_subset(decisive_clause_ids, top_4_chunks, len(top_4_chunks))
 
     sup_rec, sup_prec, sup_hit = None, None, None
     if supporting_clause_ids is not None:
@@ -68,15 +72,20 @@ def evaluate_retrieval(
             supporting_clause_ids, top_chunks, retrieved_count
         )
 
+    rec_4, prec_4, _ = _evaluate_subset(gold_clause_ids, top_4_chunks, len(top_4_chunks))
+
     if gold_count == 0:
         return RetrievalEvalResult(
             recall_at_k=1.0,
             precision_at_k=1.0,
             mrr=1.0,
             hit=True,
-            k=k,
+            k=effective_k,
             gold_count=0,
             retrieved_count=retrieved_count,
+            recall_at_4=1.0,
+            precision_at_4=1.0,
+            decisive_hit_at_4=dec_hit_4,
             decisive_recall_at_k=dec_rec,
             decisive_precision_at_k=dec_prec,
             decisive_hit=dec_hit,
@@ -107,9 +116,12 @@ def evaluate_retrieval(
         precision_at_k=round(precision, 4),
         mrr=round(mrr, 4),
         hit=hit,
-        k=k,
+        k=effective_k,
         gold_count=gold_count,
         retrieved_count=retrieved_count,
+        recall_at_4=rec_4,
+        precision_at_4=prec_4,
+        decisive_hit_at_4=dec_hit_4,
         decisive_recall_at_k=dec_rec,
         decisive_precision_at_k=dec_prec,
         decisive_hit=dec_hit,

@@ -508,3 +508,29 @@ def test_retrieved_chunk_bracketed_prefix_mapping_from_debug_run() -> None:
     assert citation_res.gold_count == 1
     assert citation_res.gold_rate == 1.0
 
+
+def test_retrieval_at_4_computed_alongside_k_10() -> None:
+    """When 10 chunks are retrieved, recall@4, precision@4, and decisive_hit@4 use top 4."""
+    gold = ["POL-FOIR-001", "POL-BANK-001"]
+    decisive = ["POL-BANK-001"]
+    chunks = [
+        "[POL-FOIR-001] FOIR",
+        "[POL-DIST-001] Distractor 1",
+        "[POL-DIST-002] Distractor 2",
+        "[POL-DIST-003] Distractor 3",
+        "[POL-DIST-004] Distractor 4",
+        "[POL-BANK-001] Banking conduct",
+        "[POL-DIST-005] Distractor 5",
+        "[POL-DIST-006] Distractor 6",
+        "[POL-DIST-007] Distractor 7",
+        "[POL-DIST-008] Distractor 8",
+    ]
+    res = evaluate_retrieval(gold, chunks, decisive_clause_ids=decisive)
+    assert res.k == 10
+    assert res.recall_at_k == 1.0
+    assert res.precision_at_k == 0.2
+    assert res.decisive_hit is True
+    assert res.recall_at_4 == 0.5
+    assert res.precision_at_4 == 0.25
+    assert res.decisive_hit_at_4 is False
+

@@ -299,6 +299,9 @@ class RetrievalEvalResult(CamelModel):
     k: int = 4
     gold_count: int
     retrieved_count: int
+    recall_at_4: float = 0.0
+    precision_at_4: float = 0.0
+    decisive_hit_at_4: bool | None = None
     decisive_recall_at_k: float | None = None
     decisive_precision_at_k: float | None = None
     decisive_hit: bool | None = None

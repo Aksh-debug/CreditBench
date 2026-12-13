@@ -318,11 +318,21 @@ class SuiteEvaluator:
         prec_list = [r.retrieval.precision_at_k for r in results] + [0.0] * num_errors
         mrr_list = [r.retrieval.mrr for r in results] + [0.0] * num_errors
         hit_list = [1.0 if r.retrieval.hit else 0.0 for r in results] + [0.0] * num_errors
+        rec4_list = [r.retrieval.recall_at_4 for r in results] + [0.0] * num_errors
+        prec4_list = [r.retrieval.precision_at_4 for r in results] + [0.0] * num_errors
+        dec_hit4_list = [
+            1.0 if r.retrieval.decisive_hit_at_4 else 0.0
+            for r in results
+            if r.retrieval.decisive_hit_at_4 is not None
+        ] + [0.0] * num_errors
 
         recall_mean = sum(recall_list) / n
         prec_mean = sum(prec_list) / n
         mrr_mean = sum(mrr_list) / n
         hit_rate = sum(hit_list) / n
+        rec4_mean = sum(rec4_list) / n
+        prec4_mean = sum(prec4_list) / n
+        dec_hit4_n = len(dec_hit4_list)
 
         rec_low, rec_high = bootstrap_confidence_interval(recall_list)
         mrr_low, mrr_high = bootstrap_confidence_interval(mrr_list)
@@ -482,6 +492,11 @@ class SuiteEvaluator:
                 "recall_at_k": round(recall_mean, 4),
                 "recall_at_k_ci": ConfidenceInterval(low=rec_low, high=rec_high).model_dump(),
                 "precision_at_k": round(prec_mean, 4),
+                "recall_at_4": round(rec4_mean, 4),
+                "precision_at_4": round(prec4_mean, 4),
+                "decisive_hit_at_4": (
+                    round(sum(dec_hit4_list) / dec_hit4_n, 4) if dec_hit4_n > 0 else 1.0
+                ),
                 "mrr": round(mrr_mean, 4),
                 "mrr_ci": ConfidenceInterval(low=mrr_low, high=mrr_high).model_dump(),
                 "hit_rate": round(hit_rate, 4),
