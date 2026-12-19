@@ -80,8 +80,12 @@ class Settings(BaseSettings):
         description="Directory where cached judge LLM responses are stored",
     )
     judge_timeout_seconds: float = Field(
-        default=30.0,
+        default=120.0,
         description="Timeout in seconds for judge LLM API calls",
+    )
+    judge_thinking_level: str = Field(
+        default="minimal",
+        description="Thinking level for Gemini judge models (minimal, low, medium, high)",
     )
     judge_temperature: float = Field(
         default=0.0,

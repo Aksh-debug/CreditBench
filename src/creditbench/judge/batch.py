@@ -185,6 +185,7 @@ class BatchJudgeRunner:
                 "is_pass": verdict.is_pass,
                 "reasoning": verdict.reasoning,
                 "judge_model": self._model_name(),
+                "thinking_level": str(getattr(self.judge, "thinking_level", "minimal")),
                 "prompt_version": self.prompt_version,
             },
         )

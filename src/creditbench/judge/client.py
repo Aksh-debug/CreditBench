@@ -85,7 +85,22 @@ class GeminiJudgeClient(BaseCachedJudgeClient, JudgeClient):
         super().__init__(settings=settings)
         self.api_key = api_key or self.settings.judge_api_key
         self.model = model or self.settings.judge_model
+        self.thinking_level = self.settings.judge_thinking_level
         self.client = httpx.AsyncClient(timeout=self.settings.judge_timeout_seconds)
+
+    def _build_generation_config(
+        self,
+        temperature: float,
+        response_schema: dict[str, Any],
+    ) -> dict[str, Any]:
+        cfg: dict[str, Any] = {
+            "temperature": temperature,
+            "responseMimeType": "application/json",
+            "responseSchema": response_schema,
+        }
+        if self.thinking_level:
+            cfg["thinkingConfig"] = {"thinkingLevel": self.thinking_level}
+        return cfg
 
     async def _post_generate_content(self, payload: dict[str, Any]) -> tuple[str, int, str]:
         """Post a generateContent request with retries on transient errors only."""
@@ -97,8 +112,8 @@ class GeminiJudgeClient(BaseCachedJudgeClient, JudgeClient):
             f"{self.model}:generateContent?key={self.api_key}"
         )
         retrying = AsyncRetrying(
-            stop=stop_after_attempt(9),
-            wait=wait_exponential(multiplier=10.0, min=10.0, max=120.0),
+            stop=stop_after_attempt(2),
+            wait=wait_exponential(multiplier=10.0, min=10.0, max=60.0),
             retry=retry_if_exception_type((SUTTimeoutError, SUTConnectionError)),
             reraise=True,
         )
@@ -138,13 +153,22 @@ class GeminiJudgeClient(BaseCachedJudgeClient, JudgeClient):
                     parts = data["candidates"][0]["content"]["parts"]
                     text_parts = [p["text"] for p in parts if isinstance(p, dict) and "text" in p]
                     candidate = text_parts[-1]
+                    found_valid = False
                     for part_text in reversed(text_parts):
                         try:
                             json.loads(part_text)
                             candidate = part_text
+                            found_valid = True
                             break
                         except json.JSONDecodeError:
                             continue
+                    if not found_valid and len(text_parts) > 1:
+                        joined = "".join(text_parts)
+                        try:
+                            json.loads(joined)
+                            candidate = joined
+                        except json.JSONDecodeError:
+                            pass
                     return candidate, res.status_code, res.text
                 except Exception as e:
                     raise SUTResponseError(
@@ -169,16 +193,18 @@ class GeminiJudgeClient(BaseCachedJudgeClient, JudgeClient):
 
         payload = {
             "contents": [{"parts": [{"text": prompt}]}],
-            "generationConfig": {
-                "temperature": temperature,
-                "responseMimeType": "application/json",
-                "responseSchema": response_model.model_json_schema(),
-            },
+            "generationConfig": self._build_generation_config(
+                temperature, response_model.model_json_schema()
+            ),
         }
         candidate, status_code, raw_text = await self._post_generate_content(payload)
         try:
             parsed_json = json.loads(candidate)
-            parsed_with_meta = {**parsed_json, "judge_model": self.model}
+            parsed_with_meta = {
+                **parsed_json,
+                "judge_model": self.model,
+                "thinking_level": self.thinking_level,
+            }
             self._write_cache(cache_path, parsed_with_meta)
             return response_model.model_validate(parsed_json)
         except Exception as e:
@@ -198,11 +224,7 @@ class GeminiJudgeClient(BaseCachedJudgeClient, JudgeClient):
         """Call Gemini API expecting a JSON array validated against item_model (no batch cache)."""
         payload = {
             "contents": [{"parts": [{"text": prompt}]}],
-            "generationConfig": {
-                "temperature": temperature,
-                "responseMimeType": "application/json",
-                "responseSchema": item_schema,
-            },
+            "generationConfig": self._build_generation_config(temperature, item_schema),
         }
         candidate, status_code, raw_text = await self._post_generate_content(payload)
         try:

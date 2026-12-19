@@ -897,6 +897,7 @@ def judge_predict(
 
     console.print(
         f"[bold cyan]Judge Model: {settings.judge_model} | "
+        f"Thinking Level: {settings.judge_thinking_level} | "
         f"Batch Size: {runner.batch_size} | Prompt Version: {runner.prompt_version}[/bold cyan]"
     )
     console.print(
@@ -920,6 +921,7 @@ def judge_predict(
         }
         payload = {
             "judge_model": settings.judge_model,
+            "thinking_level": settings.judge_thinking_level,
             "batch_size": runner.batch_size,
             "prompt_version": runner.prompt_version,
             "predictions": predictions,
@@ -1237,7 +1239,9 @@ def judge_eval_triad(
             matched_traces: list[PipelineTrace] = []
             for cr in record.case_results:
                 cid = cr.get("caseId") or cr.get("case_id")
-                raw_trace = cr.get("e2eTrace") or cr.get("e2e_trace")
+                raw_trace = (
+                    cr.get("e2ETrace") or cr.get("e2eTrace") or cr.get("e2e_trace")
+                )
                 if cid in wanted_ids and raw_trace is not None:
                     matched_traces.append(PipelineTrace.model_validate(raw_trace))
             traces = matched_traces
@@ -1271,7 +1275,9 @@ def judge_eval_triad(
 
     console.print(
         f"[bold cyan]Evaluating RAG triad on {len(traces)} traces | "
-        f"Judge Model: {settings.judge_model} | Batch Size: {runner.batch_size} | "
+        f"Judge Model: {settings.judge_model} | "
+        f"Thinking Level: {settings.judge_thinking_level} | "
+        f"Batch Size: {runner.batch_size} | "
         f"Prompt Version: {runner.prompt_version}[/bold cyan]"
     )
     console.print(
@@ -1307,6 +1313,7 @@ def judge_eval_triad(
             payload = {
                 "run_id": run_id,
                 "judge_model": settings.judge_model,
+                "thinking_level": settings.judge_thinking_level,
                 "batch_size": runner.batch_size,
                 "prompt_version": runner.prompt_version,
                 "traces_evaluated": len(results),

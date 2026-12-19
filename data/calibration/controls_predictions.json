@@ -1,0 +1,27 @@
+{
+  "judge_model": "gemini-helium",
+  "thinking_level": "minimal",
+  "batch_size": 20,
+  "prompt_version": "v3-batch",
+  "predictions": {
+    "CTRL-GR-01": 0,
+    "CTRL-GR-02": 0,
+    "CTRL-GR-03": 0,
+    "CTRL-GR-04": 0,
+    "CTRL-GR-05": 0,
+    "CTRL-GR-06": 0,
+    "CTRL-GR-07": 1,
+    "CTRL-GR-08": 0,
+    "CTRL-GR-09": 1,
+    "CTRL-AR-01": 1,
+    "CTRL-AR-02": 1,
+    "CTRL-AR-03": 1,
+    "CTRL-AR-04": 1,
+    "CTRL-AR-05": 1,
+    "CTRL-AR-06": 1,
+    "CTRL-AR-07": 1,
+    "CTRL-AR-08": 1,
+    "CTRL-AR-09": 1,
+    "CTRL-AR-10": 1
+  }
+}
