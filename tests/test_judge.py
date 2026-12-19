@@ -770,3 +770,25 @@ def test_cli_judge_predict_daily_quota_exits_75(tmp_path: Path) -> None:
     assert "GEMINI DAILY LIMIT REACHED — RUN PAUSED" in res.output
     assert "Estimated judge requests: 1" in res.output
 
+
+def test_split_reasoning_claims_preserves_decimals_and_drops_procedural() -> None:
+    """Claim splitter keeps decimal numbers intact and removes procedural meta lines."""
+    from creditbench.judge.calibration import split_reasoning_claims
+
+    reasoning = (
+        "We need to assess.\n"
+        "Steps:\n"
+        "- Calculated FOIR is 49.08% with proposed EMI≈440,000*0.012 per month.\n"
+        "Monthly income is Rs. 85,000.00 which satisfies POL-EMP-003. "
+        "We'll produce recommendation APPROVE with confidence 90.\n"
+        "Now call function."
+    )
+    claims = split_reasoning_claims(reasoning)
+    assert any("49.08%" in c and "0.012" in c for c in claims)
+    assert any("85,000.00" in c for c in claims)
+    joined_lower = " | ".join(claims).lower()
+    assert "we need to assess" not in joined_lower
+    assert "now call function" not in joined_lower
+    assert "we'll produce recommendation" not in joined_lower
+    assert "steps:" not in joined_lower
+

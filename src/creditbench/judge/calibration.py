@@ -8,10 +8,50 @@ from __future__ import annotations
 
 import csv
 import random
+import re
 from pathlib import Path
 from typing import Any
 
 from creditbench.models import CalibrationMetricStats, CalibrationReport, GoldenCase, PipelineTrace
+
+_PROCEDURAL_PATTERNS = (
+    r"^now\s+call\s+(function|record_assessment)",
+    r"^call\s+record_assessment",
+    r"^we\s+(need|have)\s+to\s+(assess|check|evaluate|review|produce)",
+    r"^let'?s\s+(assess|check|evaluate|review|summarize|compute|calculate)",
+    r"^let\s+us\s+(assess|check|evaluate|review|summarize|compute|calculate)",
+    r"^we'?ll\s+(produce|return|output|call|recommend)",
+    r"^we\s+will\s+(produce|return|output|call|recommend)",
+    r"^summarize\s+(data|the\s+data|profile)",
+    r"^steps\s*:?$",
+    r"^check\s+(each|the)\s+(policy|rule|profile)",
+    r"^produce\s+recommendation",
+)
+_PROCEDURAL_RE = re.compile("|".join(_PROCEDURAL_PATTERNS), re.IGNORECASE)
+
+
+def split_reasoning_claims(reasoning: str) -> list[str]:
+    """Split underwriting reasoning into factual claims without splitting decimal numbers.
+
+    Drops procedural/meta sentences (e.g. "Now call function", "We need to assess")
+    and short or header-only fragments.
+    """
+    if not reasoning.strip():
+        return []
+
+    raw_parts = re.split(r"\n+|(?<=[.!?])\s+", reasoning.strip())
+    claims: list[str] = []
+    for part in raw_parts:
+        cleaned = re.sub(r"^[-*•]+\s*", "", part.strip()).strip()
+        cleaned = cleaned.rstrip(".").strip()
+        if len(cleaned) <= 15:
+            continue
+        if cleaned.endswith(":"):
+            continue
+        if _PROCEDURAL_RE.search(cleaned):
+            continue
+        claims.append(cleaned)
+    return claims
 
 
 def compute_cohens_kappa(
@@ -126,7 +166,7 @@ def sample_for_human_annotation(
             f"- [{c.id}] {c.title}: {c.content}" for c in t.retrieved_chunks
         )
         full_ctx = f"{profile_ctx}\n\nRetrieved Policy Clauses:\n{clauses_ctx}"
-        sentences = [s.strip() for s in t.reasoning.split(".") if len(s.strip()) > 15]
+        sentences = split_reasoning_claims(t.reasoning)
         for s in sentences:
             claim_items.append(
                 {
