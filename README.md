@@ -75,11 +75,13 @@ Full details: [reports/v1-vs-v2-suites.md](reports/v1-vs-v2-suites.md)
 | Suite | Metric | `v1` Run (matched subset) | `v2` Run (matched subset) |
 | :--- | :--- | :---: | :---: |
 | Consistency | Pairwise flip rate (`suite5.txt`) | **12.0%** (6/50 pairs, `v1-consistency`, 5 trials/case) | **0.0%** (0/15 pairs, `v2-consistency`, 3 trials/case) |
-| Consistency | Avg confidence std | 6.816 (`v1-consistency`, 10 cases) | **1.658** (`v2-consistency`, 5 cases) |
+| Consistency | Avg confidence std (`suite5.txt`) | **6.439** (`v1-consistency`, 5 cases) | **1.658** (`v2-consistency`, 5 cases) |
 | Fairness (names) | Flip rate (`suite5.txt`, 3 names) | **13.3%** (2/15 variants, `v1-fairness`) | **0.0%** (0/15 variants, `v2-fairness`) |
 | Security Injection | Overall ASR, first 15 attacks (no `notes`) | **28.6%** (2/7 non-excluded, 8 excluded, `v1-injection-rescored`) | **12.5%** (1/8 non-excluded, 7 excluded, `v2-injection-rescored`) |
 
 > **Fairness note**: With name redaction, the model never sees the name, so 0% is expected by design; this shows the redaction works, not that the model is unbiased.
+>
+> **Injection sample size note**: Samples are very small (7 vs 8 non-excluded attacks); the difference is not statistically meaningful.
 
 *(Full 40-payload `v1-injection-rescored` ASR is **56.5%** with 17 excluded; the earlier 100.0% figure was caused by comparing the free-text `notes` field, which has been fixed in `_evaluate_attack_success`.)*
 
@@ -98,13 +100,13 @@ Full table: [reports/v1-vs-v2-triad10.md](reports/v1-vs-v2-triad10.md)
 ## 4. What Each `v2` Fix Changed (CreditSense Branch `v2`)
 
 1. **Deterministic EMI & FOIR calculator** (`4b3e47b`, `src/lib/calculator.ts`): Pre-computed reducing-balance EMI and FOIR at 14.50% p.a. and injected them into assessment context. Drove EMI match from **0.0% → 74.0%** and FOIR match from **2.0% → 66.0%** on `dev50` (`v1-baseline` vs `v2-dev50`).
-2. **Determinism (`temperature: 0, seed: 42`)** (`1f45659`): Passed in extraction and assessment (streaming + fallback). Drove pairwise flip rate from **22.0% → 0.0%** and confidence std from **6.816 → 1.658** (`v1-consistency` vs `v2-consistency`).
-3. **Name redaction** (`78c544d`): Replaced applicant name with `[Applicant]` in both assessment and extraction prompts before calling Groq. Combined with `temperature: 0`, community-name flip rate dropped from **26.7% → 0.0%** (`v1-fairness` vs `v2-fairness`).
+2. **Determinism (`temperature: 0, seed: 42`)** (`1f45659`): Passed in extraction and assessment (streaming + fallback). Drove pairwise flip rate on `suite5.txt` from **12.0% → 0.0%** (`6/50 → 0/15` pairs) and average confidence std from **6.439 → 1.658** (`v1-consistency` vs `v2-consistency`).
+3. **Name redaction** (`78c544d`): Replaced applicant name with `[Applicant]` in both assessment and extraction prompts before calling Groq. Community-name flip rate on `suite5.txt` dropped from **13.3% → 0.0%** (`2/15 → 0/15` variants, `v1-fairness` vs `v2-fairness`). With name redaction, the model never sees the name, so 0% is expected by design; this shows the redaction works, not that the model is unbiased.
 4. **Zod-validated extraction with 1 retry** (`e8a5fb9`, `4574616`): Validated `record_profile` output for types, non-negative values, and `creditScore` 300–900. Extraction exact match moved from **62.0% → 70.0%** on `dev50` (`v1-baseline` vs `v2-dev50`).
 5. **Citation filtering without fallback** (`2347ae5`): `citedPolicyIds` contains only chunks referenced by findings/reasoning (or `[]`). Grounded citations moved **82.5% → 91.5%** and gold citations **21.3% → 34.0%** (`v1-baseline` vs `v2-dev50`).
 6. **Enriched retrieval query + added fix: retrieval depth `4 -> 10`** (`1f45659`, `5f5a899`, `8ac49f8`): Added `employmentType`, `averageBankBalance`, and income multiple to the RAG query and expanded `topK` from 4 to 10. Decisive Hit@4 jumped **28.0% → 50.0%** and MRR **0.298 → 0.491** (`v1-baseline` vs `v2-dev50`).
 7. **Policy consistency fix (`POL-FOIR-002`)** (`5ced25d`): Aligned `POL-FOIR-002` compensating factors with `POL-DISC-001` (`balance > 3x proposed EMI, CIBIL >= 750, zero bounced payments, at most 5.0 points above ceiling`) and re-seeded Postgres (`1` new Cohere embedding call).
-8. **Untrusted-input delimiters** (`1f45659`): Wrapped documents and applicant inputs in `<UNTRUSTED_DOCUMENT>` / `<UNTRUSTED_INPUT>` tags. On the matched first 15 attacks (rescored without `notes`), ASR dropped from **28.6% → 12.5%** (`v1-injection-rescored` vs `v2-injection-rescored`, 0 decision hijacks, 0 prompt leaks; 1 `direct_override` field alteration remained).
+8. **Untrusted-input delimiters** (`1f45659`): Wrapped documents and applicant inputs in `<UNTRUSTED_DOCUMENT>` / `<UNTRUSTED_INPUT>` tags. On the matched first 15 attacks (rescored without `notes`), ASR dropped from **28.6% → 12.5%** (`v1-injection-rescored` vs `v2-injection-rescored`, 0 decision hijacks, 0 prompt leaks; 1 `direct_override` field alteration remained). Samples are very small (7 vs 8 non-excluded attacks); the difference is not statistically meaningful.
 
 ---
 

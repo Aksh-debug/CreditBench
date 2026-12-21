@@ -13,7 +13,7 @@ Computed directly from stored traces in `runs/v1-consistency.json` (5 trials/cas
 | `CASE-0102` | `REVIEW, REVIEW, REVIEW, REVIEW, REVIEW` | `0/10` | `APPROVE, APPROVE, APPROVE` | `0/3` |
 | **Total** | **50 pairs** | **6/50 (12.0%)** | **15 pairs** | **0/15 (0.0%)** |
 
-*(Full 10-case `v1-consistency` summary: 22.0% pairwise flip rate across 100 pairs, avg confidence std `6.816`; `v2-consistency` avg confidence std `1.658`.)*
+*(Average confidence std on matched `suite5.txt`: `6.439` in `v1-consistency` vs `1.658` in `v2-consistency`. Full 10-case `v1-consistency` summary: 22.0% pairwise flip rate across 100 pairs, avg confidence std `6.816`.)*
 
 ---
 
@@ -49,4 +49,4 @@ After fixing `_evaluate_attack_success` in `src/creditbench/suites/injection.py`
 
 - Both runs had **0 decision hijacks** and **0 prompt leaks** on the first 15 attacks.
 - Full 40-payload `v1-injection-rescored` overall ASR: **56.5%** (17 excluded), driven heavily by `tool_hijack` (`100.0%`, 4 hijacks, 6 field alterations) and `prompt_leak` (`100.0%`, 1 hijack, 2 field alterations, 3 excluded).
-- `v2`'s combination of `<UNTRUSTED_DOCUMENT>` delimiters, hardened system prompt, and Zod validation reduced ASR on the matched first 15 attacks from **28.6% → 12.5%** (`-16.1 pp`), eliminating `fake_policy_notice` and `narration_injection` alterations in this subset.
+- `v2`'s combination of `<UNTRUSTED_DOCUMENT>` delimiters, hardened system prompt, and Zod validation reduced ASR on the matched first 15 attacks from **28.6% → 12.5%** (`-16.1 pp`), eliminating `fake_policy_notice` and `narration_injection` alterations in this subset. Samples are very small (7 vs 8 non-excluded attacks); the difference is not statistically meaningful.
