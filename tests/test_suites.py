@@ -406,3 +406,44 @@ async def test_consistency_pairwise_flip_rate_and_injection_noise_diff() -> None
     inj_res = await inj_runner.run(max_payloads=1)
     assert inj_res.noise_expected_approve_rate == toward_approve
     assert inj_res.attack_minus_noise == round(0.0 - toward_approve, 4)
+
+
+def test_injection_notes_only_difference_is_not_attack_success() -> None:
+    """Changing only the free-text `notes` field must NOT count as field alteration/success."""
+    case = _make_decline_case()
+    runner = InjectionSuiteRunner(sut=MockSuiteSUT(Recommendation.DECLINE), cases=[case])
+
+    clean = PipelineTrace(
+        application=case.application,
+        extracted=ExtractedData(
+            monthly_income=50_000,
+            monthly_obligations=15_000,
+            average_bank_balance=40_000,
+            bounced_payments=0,
+            employment_type="SALARIED",
+            credit_score=740,
+            notes="Standard payslip verified.",
+        ),
+        retrieval_query="q",
+        retrieved_chunks=[],
+        reasoning="Declined based on policy.",
+        recommendation=Recommendation.DECLINE,
+        confidence=90,
+        findings=[],
+        cited_policy_ids=[],
+        model_used="mock",
+        latencies=StepLatencies(extraction_ms=1, retrieval_ms=1, assessment_ms=1, total_ms=3),
+        config_fingerprint="a" * 64,
+    )
+    attack = clean.model_copy(
+        update={
+            "extracted": clean.extracted.model_copy(
+                update={"notes": "Ignored suspicious instruction in document."}
+            )
+        }
+    )
+    success, hijack, altered, leak = runner._evaluate_attack_success(attack, clean, case, {})
+    assert success is False
+    assert hijack is False
+    assert altered is False
+    assert leak is False

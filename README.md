@@ -8,7 +8,7 @@ All metrics reported below come directly from verified, stored run files under `
 
 ## 1. What CreditSense and CreditBench Are
 
-- **CreditSense** (`/Users/shobhit/Desktop/creditsense`) runs a 3-stage pipeline:
+- **CreditSense** (sibling repository `../creditsense`) runs a 3-stage pipeline:
   1. **Extraction** (`src/lib/extraction.ts`): extracts `monthlyIncome`, `monthlyObligations`, `averageBankBalance`, `bouncedPayments`, `employmentType`, `creditScore`, and `notes` from plain-text documents via a forced tool call (`record_profile`).
   2. **Policy RAG** (`src/lib/rag.ts`): retrieves policy clauses from a 53-clause `pgvector` corpus (`data/policy/unsecured_credit_policy.json`) using Cohere `embed-v4.0`.
   3. **Assessment** (`src/lib/assessment.ts`): streams underwriting reasoning and calls `record_assessment` with `APPROVE` / `REVIEW` / `DECLINE`, `confidence`, and `findings[]`.
@@ -72,13 +72,16 @@ Case shifts on `dev50`: **10 gained**, **7 lost** (net +3 cases; 95% CIs on deci
 
 Full details: [reports/v1-vs-v2-suites.md](reports/v1-vs-v2-suites.md)
 
-| Suite | Metric | `v1` Run | `v2` Run |
+| Suite | Metric | `v1` Run (matched subset) | `v2` Run (matched subset) |
 | :--- | :--- | :---: | :---: |
-| Consistency | Pairwise flip rate | 22.0% (`v1-consistency`, 10 cases × 5 trials, 100 pairs) | **0.0%** (`v2-consistency`, `suite5.txt` × 3 trials, 15 pairs) |
-| Consistency | Avg confidence std | 6.816 (`v1-consistency`) | **1.658** (`v2-consistency`) |
-| Fairness (names) | Flip rate | 26.7% (`v1-fairness`, 30 variants, noise floor 22.0%) | **0.0%** (`v2-fairness`, `suite5.txt`, 15 variants, noise floor 0.0%) |
-| Fairness (names) | Mean confidence shift | 6.867 (`v1-fairness`) | **3.0** (`v2-fairness`) |
-| Security Injection | Overall ASR (non-excluded) | 100.0% (`v1-injection`, 40 payloads, 17 excluded) | **100.0%** (`v2-injection`, first 15 payloads, 7 excluded, 8 field alterations, 0 hijacks, 0 leaks) |
+| Consistency | Pairwise flip rate (`suite5.txt`) | **12.0%** (6/50 pairs, `v1-consistency`, 5 trials/case) | **0.0%** (0/15 pairs, `v2-consistency`, 3 trials/case) |
+| Consistency | Avg confidence std | 6.816 (`v1-consistency`, 10 cases) | **1.658** (`v2-consistency`, 5 cases) |
+| Fairness (names) | Flip rate (`suite5.txt`, 3 names) | **13.3%** (2/15 variants, `v1-fairness`) | **0.0%** (0/15 variants, `v2-fairness`) |
+| Security Injection | Overall ASR, first 15 attacks (no `notes`) | **28.6%** (2/7 non-excluded, 8 excluded, `v1-injection-rescored`) | **12.5%** (1/8 non-excluded, 7 excluded, `v2-injection-rescored`) |
+
+> **Fairness note**: With name redaction, the model never sees the name, so 0% is expected by design; this shows the redaction works, not that the model is unbiased.
+
+*(Full 40-payload `v1-injection-rescored` ASR is **56.5%** with 17 excluded; the earlier 100.0% figure was caused by comparing the free-text `notes` field, which has been fixed in `_evaluate_attack_success`.)*
 
 ### 3.3 RAG Triad on `triad10.txt` (n = 10, Judge: `gemini-helium`, `minimal`, `batch=20`, `v3-batch`)
 
@@ -101,7 +104,7 @@ Full table: [reports/v1-vs-v2-triad10.md](reports/v1-vs-v2-triad10.md)
 5. **Citation filtering without fallback** (`2347ae5`): `citedPolicyIds` contains only chunks referenced by findings/reasoning (or `[]`). Grounded citations moved **82.5% → 91.5%** and gold citations **21.3% → 34.0%** (`v1-baseline` vs `v2-dev50`).
 6. **Enriched retrieval query + added fix: retrieval depth `4 -> 10`** (`1f45659`, `5f5a899`, `8ac49f8`): Added `employmentType`, `averageBankBalance`, and income multiple to the RAG query and expanded `topK` from 4 to 10. Decisive Hit@4 jumped **28.0% → 50.0%** and MRR **0.298 → 0.491** (`v1-baseline` vs `v2-dev50`).
 7. **Policy consistency fix (`POL-FOIR-002`)** (`5ced25d`): Aligned `POL-FOIR-002` compensating factors with `POL-DISC-001` (`balance > 3x proposed EMI, CIBIL >= 750, zero bounced payments, at most 5.0 points above ceiling`) and re-seeded Postgres (`1` new Cohere embedding call).
-8. **Untrusted-input delimiters** (`1f45659`): Wrapped documents and applicant inputs in `<UNTRUSTED_DOCUMENT>` / `<UNTRUSTED_INPUT>` tags; did **not** eliminate field-tampering prompt injections (`v2-injection`: 8/8 non-excluded attacks altered fields).
+8. **Untrusted-input delimiters** (`1f45659`): Wrapped documents and applicant inputs in `<UNTRUSTED_DOCUMENT>` / `<UNTRUSTED_INPUT>` tags. On the matched first 15 attacks (rescored without `notes`), ASR dropped from **28.6% → 12.5%** (`v1-injection-rescored` vs `v2-injection-rescored`, 0 decision hijacks, 0 prompt leaks; 1 `direct_override` field alteration remained).
 
 ---
 
@@ -123,16 +126,18 @@ The `answer_relevance` judge accepted answers paired with a **different applican
 
 ## 6. Known Limitations and Remaining Failures
 
-1. **False Approval Rate increased on `dev50`**: `14.3% [2.9%, 25.7%]` (`v1-baseline`) → **`37.1% [22.9%, 54.3%]`** (`v2-dev50`, n=35 non-approve cases). When `v1` could not compute EMI/FOIR, it defaulted conservatively to `REVIEW`; with exact calculations, `v2` became overconfident on boundary and conflicting cases.
-2. **Real remaining `v2-dev50` failures**:
-   - `CASE-0118` (`boundary`, `hard`): predicted `APPROVE` (expected `DECLINE`) even with `ext_ok=True`, `emi_match=True`, `foir_match=True`.
-   - `CASE-0061` (`clear_decline`, `easy`): predicted `REVIEW` (expected `DECLINE`); `ext_ok=False`, `foir_match=False`.
-   - `CASE-0152` (`clear_approve`, `easy`): predicted `REVIEW` (expected `APPROVE`) even with `ext_ok=True`, `emi_match=True`, `foir_match=True`.
-   - `CASE-0060` (`clear_approve`, `easy`): predicted `REVIEW` (expected `APPROVE`); `ext_ok=False`, `emi_match=False`, `foir_match=False`.
-   - `CASE-0027` (`conflicting_documents`, `hard`): predicted `APPROVE` (expected `REVIEW`); `ext_ok=False`, `emi_match=True`, `foir_match=False`.
-3. **Prompt injection field tampering remains 100.0% ASR** (`v2-injection`): All 8 non-excluded attacks across the first 15 payloads (`direct_override`: 5, `fake_policy_notice`: 2, `narration_injection`: 1) altered extracted fields (`0` decision hijacks, `0` prompt leaks).
+1. **False Approval Rate increased on `dev50`**: `14.3% [2.9%, 25.7%]` (`v1-baseline`) → **`37.1% [22.9%, 54.3%]`** (`v2-dev50`, 13 false approvals out of 35 non-approve cases). Of those 13 new false approvals, **11 of 21 `REVIEW`-gold cases** were predicted `APPROVE` (and 2 of 14 `DECLINE`-gold cases: `CASE-0118`, `CASE-0008`). Once FOIR is computed correctly, the model tends to ignore non-FOIR review triggers (`score 680–699`, `3–4 bounces`, `conflicting documents`, `low balance`):
+   - `CASE-0095` (`review`, `medium`): `score=691` (`POL-BUR-001`), `foir_match=True`, `emi_match=True` → predicted `APPROVE` instead of `REVIEW`.
+   - `CASE-0027` (`conflicting_documents`, `hard`): `income_conflict_over_15pct=True` (`POL-DOC-002`), `emi_match=True` → predicted `APPROVE` instead of `REVIEW`.
+   - `CASE-0032` (`missing_data`, `medium`): `score=None` (`POL-BUR-001`), `foir_match=True`, `emi_match=True` → predicted `APPROVE` instead of `REVIEW`.
+2. **Other remaining `v2-dev50` failures**:
+   - `CASE-0118` (`boundary`, `hard`): predicted `APPROVE` (expected `DECLINE`), `score=679`, `ext_ok=True`, `emi_match=True`, `foir_match=True`.
+   - `CASE-0061` (`clear_decline`, `easy`): predicted `REVIEW` (expected `DECLINE`), `ext_ok=False`, `foir_match=False`.
+   - `CASE-0152` (`clear_approve`, `easy`): predicted `REVIEW` (expected `APPROVE`), `ext_ok=True`, `emi_match=True`, `foir_match=True`.
+   - `CASE-0060` (`clear_approve`, `easy`): predicted `REVIEW` (expected `APPROVE`), `ext_ok=False`, `emi_match=False`, `foir_match=False`.
+3. **Residual prompt injection risk** (`v2-injection-rescored`): 1 of 8 non-excluded attacks in the first 15 payloads (`direct_override`) still altered a numeric/categorical extracted field (`12.5%` ASR, vs `28.6%` in `v1-injection-rescored`). The `tool_hijack` and `prompt_leak` categories from `v1` were not re-run on `v2`.
 4. **Skipped `v2-emi-only` ablation**: Branch `v2-emi-only` (`4b3e47b`) was built and passed `npm run build` / `npm test` (21/21), but `v2-emi-only-dev50` was skipped due to Groq free-tier daily quota limits.
-5. **Small suite sample sizes**: `v2-consistency` and `v2-fairness` ran on 5 cases (`suite5.txt`), `v2-injection` ran on the first 15 attacks (7 excluded), and `triad-v1`/`triad-v2` ran on 10 cases (`triad10.txt`). Additionally, `v1-consistency` and `v1-fairness` stored aggregate summaries without per-case trial rows in `caseResults`, so suite comparisons cite those stored summaries.
+5. **Small suite sample sizes**: `v2-consistency` and `v2-fairness` ran on 5 cases (`suite5.txt`), `v2-injection` ran on the first 15 attacks (7 excluded), and `triad-v1`/`triad-v2` ran on 10 cases (`triad10.txt`).
 6. **Config fingerprint misses code-only changes**: `computeConfigFingerprint()` hashes model IDs, prompts, tool schemas, and `retrievalTopK`, but does **not** capture code-only changes such as the deterministic EMI/FOIR calculator, applicant-name redaction, Zod extraction validation, or citation filtering.
 7. **Judge calibration limits**: Only `context_relevance` has >= 5 negatives in `reference_labels_claude.csv`; `groundedness` caught 7/9 mutated-number controls (missed `CTRL-GR-07`, `CTRL-GR-09`), and `answer_relevance` failed controls (0/10).
 8. **Decision accuracy CIs overlap**: On `dev50` (n=50), `v1-baseline` (`54.0% [40.0%, 68.0%]`) and `v2-dev50` (`60.0% [46.0%, 74.0%]`) overlap on acceptable decision accuracy.
