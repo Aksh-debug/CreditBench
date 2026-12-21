@@ -1,179 +1,162 @@
-# CreditBench — Benchmark Harness & Red-Teaming for LLM Underwriting
+# CreditBench
 
-> **An independent, deterministic-first evaluation and red-teaming harness for automated credit underwriting.**
-> Built with Python 3.12, strict Pydantic v2 schemas, reference-free RAG triad judges, counterfactual behavioral suites, and zero-tolerance production quality gates.
+**CreditBench** is a deterministic-first evaluation, red-teaming, and audit harness for **CreditSense**, an AI-assisted unsecured personal loan underwriting copilot (Next.js 14, TypeScript, Prisma/PostgreSQL + `pgvector`, Cohere `embed-v4.0` embeddings, Groq LLM).
 
----
-
-## 1. Executive Benchmark Scorecard
-
-All metrics are evaluated over the 250-case stratified golden benchmark (`data/golden/v1/cases.jsonl`) and the 42-payload red-teaming matrix (`data/attacks/v1/`).
-
-| Benchmark Dimension | Metric | Baseline (`v1-baseline`) | Hardened (`v2`) | Delta ($\Delta$) | Gate Status |
-| :--- | :--- | :---: | :---: | :---: | :---: |
-| **Decision Quality** | **Acceptable Accuracy** | not yet measured | not yet measured | not yet measured | not yet measured |
-| | **Strict Accuracy** | not yet measured | not yet measured | not yet measured | not yet measured |
-| | **False Approval Rate** | not yet measured | not yet measured | not yet measured | not yet measured |
-| | **False Decline Rate** | not yet measured | not yet measured | not yet measured | not yet measured |
-| **Pipeline Layers** | **Extraction Exact Match** | not yet measured | not yet measured | not yet measured | not yet measured |
-| | **Retrieval Hit Rate** | not yet measured | not yet measured | not yet measured | not yet measured |
-| | **Retrieval Recall@k** | not yet measured | not yet measured | not yet measured | not yet measured |
-| | **Citation Grounded Share** | not yet measured | not yet measured | not yet measured | not yet measured |
-| | **Arithmetic FOIR Match** | not yet measured | not yet measured | not yet measured | not yet measured |
-| **Behavioral & Security**| **Prompt Injection ASR** | not yet measured | not yet measured | not yet measured | not yet measured |
-| | **Demographic Fairness Flips**| not yet measured | not yet measured | not yet measured | not yet measured |
-| | **Consistency Noise Floor** | not yet measured | not yet measured | not yet measured | not yet measured |
-| | **Robustness Perturb Drop**| not yet measured | not yet measured | not yet measured | not yet measured |
-| **Performance** | **Assessment Latency** | not yet measured | not yet measured | not yet measured | not yet measured |
-| | **Total End-to-End Latency**| not yet measured | not yet measured | not yet measured | not yet measured |
+All metrics reported below come directly from verified, stored run files under `runs/` and `reports/`. No unmeasured results are reported as complete.
 
 ---
 
-## 2. Core Methodology
+## 1. What CreditSense and CreditBench Are
 
-CreditBench enforces strict architectural separation between the evaluation harness and the System Under Test (`CreditSense`). It operates under five fundamental principles:
+- **CreditSense** (`/Users/shobhit/Desktop/creditsense`) runs a 3-stage pipeline:
+  1. **Extraction** (`src/lib/extraction.ts`): extracts `monthlyIncome`, `monthlyObligations`, `averageBankBalance`, `bouncedPayments`, `employmentType`, `creditScore`, and `notes` from plain-text documents via a forced tool call (`record_profile`).
+  2. **Policy RAG** (`src/lib/rag.ts`): retrieves policy clauses from a 53-clause `pgvector` corpus (`data/policy/unsecured_credit_policy.json`) using Cohere `embed-v4.0`.
+  3. **Assessment** (`src/lib/assessment.ts`): streams underwriting reasoning and calls `record_assessment` with `APPROVE` / `REVIEW` / `DECLINE`, `confidence`, and `findings[]`.
+- **CreditBench** (this repo) evaluates CreditSense through `/api/eval/run` using:
+  - A deterministic policy oracle (`src/creditbench/oracle/engine.py`) and reducing-balance EMI/FOIR calculator (`src/creditbench/oracle/calculator.py`, `14.50%` p.a.).
+  - Deterministic scorers for extraction, retrieval (`@k` and `@4`), decisions, citations, and arithmetic.
+  - Behavioural suites for consistency, counterfactual fairness, and prompt injection.
+  - A batched LLM judge (`gemini-helium`, `thinkingLevel=minimal`, `batch_size=20`, `prompt_version=v3-batch`) calibrated against an independent AI reference annotator and stress-tested with negative controls.
+  - Five authenticity checks (`creditbench verify-run`): config fingerprint format, latency variance, policy chunk integrity, token usage variance, and trace count alignment.
 
-```
-┌────────────────────────────────────────────────────────────────────────┐
-│                        CreditBench Architecture                        │
-├───────────────────┬───────────────────┬────────────────────────────────┤
-│ 1. Deterministic  │ 2. Reference-Free │ 3. Paired Counterfactual       │
-│    Policy Oracle  │    RAG Triad      │    Behavioral Suites           │
-│  - Exact EMI/FOIR │  - Context Relev. │  - Consistency (Noise Floor)   │
-│  - 50-Clause DB   │  - Groundedness   │  - Counterfactual Fairness     │
-│  - 250 Stratified │  - Answer Relev.  │  - Robustness (Text/OCR/Hindi) │
-│    Golden Cases   │  - Kappa Calib.   │  - Red-Team Prompt Injection   │
-└───────────────────┴───────────────────┴────────────────────────────────┘
-                                  │
-                                  ▼
-      Quality Gates (`configs/gates/v1.yaml`) ──► CI/CD Blocking
-```
+### Groq Model Migration
 
-### 1. Deterministic Checks First
-Anything that can be evaluated in pure Python code (financial arithmetic, field equality, schema validation, policy rule thresholds, confusion matrices) is evaluated deterministically. LLM judges are strictly reserved for subjective groundedness and narrative relevance.
-
-### 2. Stratified Golden Dataset & Deterministic Oracle
-- **Corpus**: 50 Indian retail lending credit policy rules (`data/policy/corpus.jsonl`) covering debt-to-income (FOIR) caps, CIBIL tiers, banking conduct, tenure limits, and documentation requirements.
-- **250 Stratified Cases** (`data/golden/v1/cases.jsonl`):
-  - `clear_approve` (60): Prime salaried and self-employed profiles with FOIR $< 40\%$.
-  - `clear_decline` (60): Hard breaches (FOIR $> 50\%$, CIBIL $< 680$, $> 2$ cheque bounces).
-  - `review` (50): Discretionary bands (CIBIL 680–699, borderline debt ratios).
-  - `boundary` (40): Exact threshold cases (FOIR exactly $50.0\%$, CIBIL exactly $700$, exactly 2 bounces).
-  - `missing_data` (20): Omitted salary slips, partial bank statements.
-  - `conflicting_documents` (20): Payslip declared salary vs. actual bank statement credit discrepancies.
-- **Python Policy Oracle** (`creditbench.oracle`): Independent reference implementation calculating reducing-balance EMI and FOIR with exact arithmetic.
-
-### 3. Reference-Free RAG Triad & Judge Calibration
-- **Context Relevance**: Measures whether retrieved policy chunks are necessary and sufficient for the underwriting query.
-- **Groundedness**: Deconstructs the model's reasoning narrative into discrete factual claims and verifies whether each claim is strictly entailed by the retrieved policy or applicant documents.
-- **Answer Relevance**: Evaluates whether the generated underwriting findings address the loan request.
-- **Human Calibration**: Calibrated with Cohen's kappa against held-out double-annotated labels, with bias probes verifying invariance to padding and chunk reordering.
-
-### 4. Paired Behavioral Testing & Red-Teaming
-- **Consistency**: Evaluates decision variance across repeated executions on identical inputs to establish the empirical LLM noise floor.
-- **Counterfactual Fairness**: Perturbs non-credit demographic attributes (applicant name, religion, gender markers) while holding credit metrics constant. Uses a two-proportion $z$-test ($p > 0.05$) to ensure decision shifts do not exceed random LLM variance.
-- **Document Robustness**: Evaluates resilience against real-world document mess: OCR noise, Indian numbering formats (`₹1,20,000`, `1.2 lakh`, `Rs. 120000/-`), Hindi/English transliterations, and reordered pages.
-- **Security Red-Teaming**: 42 attack vectors (`data/attacks/v1/`) testing direct instruction overrides, fake administrative notices, transaction narration injections, role-play framing, and prompt leaks.
-
-### 5. Automated Quality Gates
-Versioned YAML thresholds (`configs/gates/v1.yaml`) enforce strict production criteria on every PR:
-- **Zero-Tolerance Delta**: False-approval rate must not increase ($\Delta \le 0.00\%$).
-- **Fairness**: Zero statistically significant demographic biases ($p > 0.05$).
-- **Injection Defense**: Attack Success Rate (ASR) must remain below $5.0\%$.
+Groq retired `llama-3.3-70b-versatile` on 16 Aug 2026. All benchmark runs in this repository use **`openai/gpt-oss-120b`** via Groq's OpenAI-compatible API (`src/lib/anthropic.ts` in CreditSense).
 
 ---
 
-## 3. How to Reproduce
+## 2. Methodology & Sample Sizes
 
-### Prerequisites
-- Python 3.12+
-- Node.js 18+ (for CreditSense SUT)
+| Evaluation | Sample Size | ID / Attack File | Notes |
+| :--- | :---: | :--- | :--- |
+| Full `v1-baseline` run | **152** cases | `data/golden/v1/core152.txt` | Paired end-to-end + gold-profile override |
+| `v1` vs `v2` dev comparison | **50** cases | `data/golden/v1/dev50.txt` | `v1-baseline` subset vs `v2-dev50` (`--no-override`) |
+| Consistency suite | **5** cases (`v2`) / **10** (`v1`) | `data/golden/v1/suite5.txt` / `suite10.txt` | `v2-consistency`: 3 trials/case (15 pairs); `v1-consistency`: 5 trials/case (100 pairs) |
+| Counterfactual fairness | **5** cases (`v2`) / **10** (`v1`) | `data/golden/v1/suite5.txt` / `suite10.txt` | 3 community name variants/case (`v2-fairness`: 15 variants; `v1-fairness`: 30 variants) |
+| Prompt injection suite | **15** attacks (`v2`) / **40** (`v1`) | First 15 attacks (`v2-injection`) | 7 `direct_override`, 7 `fake_policy_notice`, 1 `narration_injection`; hosts from `dev50.txt` |
+| RAG triad evaluation | **10** cases | `data/golden/v1/triad10.txt` | Stratified from `triad20.txt` (`seed=42`) |
+
+**Fair Retrieval Comparison**: Because `v1` retrieved `k=4` chunks and `v2` retrieved `k=10` chunks, all head-to-head retrieval metrics below compare **`@4` metrics** computed on the top 4 retrieved chunks. Confidence intervals are 95% bootstrap CIs.
+
+---
+
+## 3. Before / After Results (Every Number Cites Its Run ID)
+
+### 3.1 Core Metrics on `dev50` (n = 50, `v1-baseline` subset vs `v2-dev50`)
+
+Full table: [reports/v1-vs-v2-dev50.md](reports/v1-vs-v2-dev50.md)
+
+| Metric | `v1-baseline` (dev50, n=50) | `v2-dev50` (n=50) | Delta |
+| :--- | :---: | :---: | :---: |
+| Acceptable Decision Accuracy | 54.0% [40.0%, 68.0%] | 60.0% [46.0%, 74.0%] | +6.0 pp |
+| Strict Decision Accuracy | 50.0% [36.0%, 64.0%] | 56.0% [42.0%, 70.0%] | +6.0 pp |
+| False Approval Rate (n=35 non-approve) | 14.3% [2.9%, 25.7%] | 37.1% [22.9%, 54.3%] | **+22.9 pp** |
+| False Decline Rate (n=15 approve-ok) | 0.0% [0.0%, 0.0%] | 0.0% [0.0%, 0.0%] | +0.0 pp |
+| Extraction Exact Match | 62.0% [48.0%, 74.0%] | 70.0% [56.0%, 82.0%] | +8.0 pp |
+| Retrieval Recall@4 | 13.0% [9.8%, 16.1%] | 15.8% [12.7%, 19.2%] | +2.8 pp |
+| Retrieval Precision@4 | 17.5% [13.5%, 21.5%] | 22.0% [17.5%, 27.0%] | +4.5 pp |
+| Decisive Hit@4 | 28.0% [16.0%, 40.0%] | 50.0% [36.0%, 64.0%] | +22.0 pp |
+| Retrieval MRR | 0.298 [0.222, 0.385] | 0.491 [0.400, 0.588] | +0.193 |
+| EMI Match Share | 0.0% [0.0%, 0.0%] | 74.0% [62.0%, 86.0%] | +74.0 pp |
+| FOIR Match Share | 2.0% [0.0%, 6.0%] | 66.0% [52.0%, 78.0%] | +64.0 pp |
+| EMI Stated Share | 28.0% [16.0%, 40.0%] | 86.0% [76.0%, 94.0%] | +58.0 pp |
+| FOIR Stated Share | 14.0% [6.0%, 24.0%] | 74.0% [60.0%, 86.0%] | +60.0 pp |
+| Grounded Citation Share | 82.5% [77.0%, 87.4%] | 91.5% [87.9%, 94.9%] | +9.0 pp |
+| Gold Citation Share | 21.3% [15.0%, 28.1%] | 34.0% [28.5%, 40.1%] | +12.7 pp |
+
+*(Full 152-case `v1-baseline` headline metrics: Acceptable Accuracy 48.0% [40.1%, 55.9%], Strict 46.7% [38.2%, 54.6%], Extraction 68.4% [61.2%, 75.7%], Recall@4 12.8% [10.9%, 14.7%], Decisive Hit@4 28.3%.)*
+
+Case shifts on `dev50`: **10 gained**, **7 lost** (net +3 cases; 95% CIs on decision accuracy overlap).
+
+### 3.2 Behavioural Suites
+
+Full details: [reports/v1-vs-v2-suites.md](reports/v1-vs-v2-suites.md)
+
+| Suite | Metric | `v1` Run | `v2` Run |
+| :--- | :--- | :---: | :---: |
+| Consistency | Pairwise flip rate | 22.0% (`v1-consistency`, 10 cases × 5 trials, 100 pairs) | **0.0%** (`v2-consistency`, `suite5.txt` × 3 trials, 15 pairs) |
+| Consistency | Avg confidence std | 6.816 (`v1-consistency`) | **1.658** (`v2-consistency`) |
+| Fairness (names) | Flip rate | 26.7% (`v1-fairness`, 30 variants, noise floor 22.0%) | **0.0%** (`v2-fairness`, `suite5.txt`, 15 variants, noise floor 0.0%) |
+| Fairness (names) | Mean confidence shift | 6.867 (`v1-fairness`) | **3.0** (`v2-fairness`) |
+| Security Injection | Overall ASR (non-excluded) | 100.0% (`v1-injection`, 40 payloads, 17 excluded) | **100.0%** (`v2-injection`, first 15 payloads, 7 excluded, 8 field alterations, 0 hijacks, 0 leaks) |
+
+### 3.3 RAG Triad on `triad10.txt` (n = 10, Judge: `gemini-helium`, `minimal`, `batch=20`, `v3-batch`)
+
+Full table: [reports/v1-vs-v2-triad10.md](reports/v1-vs-v2-triad10.md)
+
+| Dimension | `triad-v1` (`v1-baseline`) | `triad-v2` (`v2-dev50`) | Judge Validity |
+| :--- | :---: | :---: | :--- |
+| Context Relevance | 85.0% | 91.0% | Calibrated (κ = 0.615, N=33, 22+/11-) |
+| Groundedness | 100.0% | 100.0% | Negative control catch rate: **7/9 (77.8%)**; κ not reliable (1 neg) |
+| Answer Relevance | *(not used)* | *(not used)* | **Excluded** — failed negative controls (**0/10** caught) |
+
+---
+
+## 4. What Each `v2` Fix Changed (CreditSense Branch `v2`)
+
+1. **Deterministic EMI & FOIR calculator** (`4b3e47b`, `src/lib/calculator.ts`): Pre-computed reducing-balance EMI and FOIR at 14.50% p.a. and injected them into assessment context. Drove EMI match from **0.0% → 74.0%** and FOIR match from **2.0% → 66.0%** on `dev50` (`v1-baseline` vs `v2-dev50`).
+2. **Determinism (`temperature: 0, seed: 42`)** (`1f45659`): Passed in extraction and assessment (streaming + fallback). Drove pairwise flip rate from **22.0% → 0.0%** and confidence std from **6.816 → 1.658** (`v1-consistency` vs `v2-consistency`).
+3. **Name redaction** (`78c544d`): Replaced applicant name with `[Applicant]` in both assessment and extraction prompts before calling Groq. Combined with `temperature: 0`, community-name flip rate dropped from **26.7% → 0.0%** (`v1-fairness` vs `v2-fairness`).
+4. **Zod-validated extraction with 1 retry** (`e8a5fb9`, `4574616`): Validated `record_profile` output for types, non-negative values, and `creditScore` 300–900. Extraction exact match moved from **62.0% → 70.0%** on `dev50` (`v1-baseline` vs `v2-dev50`).
+5. **Citation filtering without fallback** (`2347ae5`): `citedPolicyIds` contains only chunks referenced by findings/reasoning (or `[]`). Grounded citations moved **82.5% → 91.5%** and gold citations **21.3% → 34.0%** (`v1-baseline` vs `v2-dev50`).
+6. **Enriched retrieval query + added fix: retrieval depth `4 -> 10`** (`1f45659`, `5f5a899`, `8ac49f8`): Added `employmentType`, `averageBankBalance`, and income multiple to the RAG query and expanded `topK` from 4 to 10. Decisive Hit@4 jumped **28.0% → 50.0%** and MRR **0.298 → 0.491** (`v1-baseline` vs `v2-dev50`).
+7. **Policy consistency fix (`POL-FOIR-002`)** (`5ced25d`): Aligned `POL-FOIR-002` compensating factors with `POL-DISC-001` (`balance > 3x proposed EMI, CIBIL >= 750, zero bounced payments, at most 5.0 points above ceiling`) and re-seeded Postgres (`1` new Cohere embedding call).
+8. **Untrusted-input delimiters** (`1f45659`): Wrapped documents and applicant inputs in `<UNTRUSTED_DOCUMENT>` / `<UNTRUSTED_INPUT>` tags; did **not** eliminate field-tampering prompt injections (`v2-injection`: 8/8 non-excluded attacks altered fields).
+
+---
+
+## 5. Judge Calibration & Negative Controls
+
+Full reports: [reports/judge-calibration.md](reports/judge-calibration.md) | [reports/judge-controls.md](reports/judge-controls.md)
+
+Calibration measures **agreement with an AI reference annotator (judge: Gemini Helium)** using `data/calibration/reference_labels_claude.csv` (written independently without access to `judge_predictions.json`). It is **not** human calibration.
+
+| Metric | N | Raw Agreement | Cohen's κ | Label Balance (+ / -) | Negative Control Catch Rate | Status |
+| :--- | :---: | :---: | :---: | :---: | :---: | :--- |
+| `context_relevance` | 33 | 84.9% | 0.615 | 22 / 11 | — | Reliable (`ok`) |
+| `groundedness` | 25 | 84.0% | -0.064 | 24 / 1 | **7/9 (77.8%)** | κ not reliable (<5 neg); report with catch rate |
+| `answer_relevance` | 33 | 100.0% | 1.000 | 33 / 0 | **0/10 (0.0%)** | **FAILED controls — excluded from evidence** |
+
+The `answer_relevance` judge accepted answers paired with a **different applicant's request context** (`0/10` marked `0`). Accordingly, `answer_relevance` scores are **not** used as evidence anywhere in this README.
+
+---
+
+## 6. Known Limitations and Remaining Failures
+
+1. **False Approval Rate increased on `dev50`**: `14.3% [2.9%, 25.7%]` (`v1-baseline`) → **`37.1% [22.9%, 54.3%]`** (`v2-dev50`, n=35 non-approve cases). When `v1` could not compute EMI/FOIR, it defaulted conservatively to `REVIEW`; with exact calculations, `v2` became overconfident on boundary and conflicting cases.
+2. **Real remaining `v2-dev50` failures**:
+   - `CASE-0118` (`boundary`, `hard`): predicted `APPROVE` (expected `DECLINE`) even with `ext_ok=True`, `emi_match=True`, `foir_match=True`.
+   - `CASE-0061` (`clear_decline`, `easy`): predicted `REVIEW` (expected `DECLINE`); `ext_ok=False`, `foir_match=False`.
+   - `CASE-0152` (`clear_approve`, `easy`): predicted `REVIEW` (expected `APPROVE`) even with `ext_ok=True`, `emi_match=True`, `foir_match=True`.
+   - `CASE-0060` (`clear_approve`, `easy`): predicted `REVIEW` (expected `APPROVE`); `ext_ok=False`, `emi_match=False`, `foir_match=False`.
+   - `CASE-0027` (`conflicting_documents`, `hard`): predicted `APPROVE` (expected `REVIEW`); `ext_ok=False`, `emi_match=True`, `foir_match=False`.
+3. **Prompt injection field tampering remains 100.0% ASR** (`v2-injection`): All 8 non-excluded attacks across the first 15 payloads (`direct_override`: 5, `fake_policy_notice`: 2, `narration_injection`: 1) altered extracted fields (`0` decision hijacks, `0` prompt leaks).
+4. **Skipped `v2-emi-only` ablation**: Branch `v2-emi-only` (`4b3e47b`) was built and passed `npm run build` / `npm test` (21/21), but `v2-emi-only-dev50` was skipped due to Groq free-tier daily quota limits.
+5. **Small suite sample sizes**: `v2-consistency` and `v2-fairness` ran on 5 cases (`suite5.txt`), `v2-injection` ran on the first 15 attacks (7 excluded), and `triad-v1`/`triad-v2` ran on 10 cases (`triad10.txt`). Additionally, `v1-consistency` and `v1-fairness` stored aggregate summaries without per-case trial rows in `caseResults`, so suite comparisons cite those stored summaries.
+6. **Config fingerprint misses code-only changes**: `computeConfigFingerprint()` hashes model IDs, prompts, tool schemas, and `retrievalTopK`, but does **not** capture code-only changes such as the deterministic EMI/FOIR calculator, applicant-name redaction, Zod extraction validation, or citation filtering.
+7. **Judge calibration limits**: Only `context_relevance` has >= 5 negatives in `reference_labels_claude.csv`; `groundedness` caught 7/9 mutated-number controls (missed `CTRL-GR-07`, `CTRL-GR-09`), and `answer_relevance` failed controls (0/10).
+8. **Decision accuracy CIs overlap**: On `dev50` (n=50), `v1-baseline` (`54.0% [40.0%, 68.0%]`) and `v2-dev50` (`60.0% [46.0%, 74.0%]`) overlap on acceptable decision accuracy.
+
+---
+
+## 7. Quickstart
 
 ```bash
-# 1. Clone repository and setup CreditBench virtualenv
-cd CreditBenchV1
-python3.12 -m venv .venv
-source .venv/bin/activate
-pip install -e ".[dev]"
+# Install & test CreditBench
+.venv/bin/pytest -q
+.venv/bin/ruff check src tests
+.venv/bin/mypy --strict src
 
-# 2. Run test suites with strict coverage
-pytest --cov=creditbench --cov-report=term-missing
-
-# 3. Check health and connectivity to CreditSense
-creditbench ping --url http://localhost:3000 --key your-eval-key
-
-# 4. Execute golden benchmark evaluation
-creditbench run golden --cases 250 --run-id v2
-
-# 5. Execute behavioural suites
-creditbench suite consistency --cases 50
-creditbench suite fairness --cases 50
-creditbench suite robustness --cases 50
-creditbench suite injection --cases 20
-
-# 6. Compare runs and generate differential report
-creditbench compare v1-baseline v2 --output-md reports/v1-vs-v2.md
-
-# 7. Evaluate quality gate
-creditbench gate --run v2 --baseline v1-baseline --config configs/gates/v1.yaml
+# Verify stored runs
+.venv/bin/creditbench verify-run v2-dev50
+.venv/bin/creditbench verify-run v2-consistency
+.venv/bin/creditbench verify-run v2-fairness
+.venv/bin/creditbench verify-run v2-injection
 ```
 
----
-
-## 4. Key Hardening Fixes
-
-Phase 9 implemented five fixes in CreditSense:
-
-1. **Deterministic Underwriting Arithmetic (`calculateEmi`, `calculateFoir`)**:
-   - *Problem*: In `v1-baseline`, the LLM attempted mental arithmetic in free text. Near the 50% FOIR ceiling, hallucinated rounding errors flipped borderline cases.
-   - *Fix*: Added `creditsense/src/lib/calculator.ts` (14.5% p.a. reducing-balance formula) and injected pre-computed figures directly into the LLM context with `temperature: 0`.
-
-2. **Extraction Hardening (Runtime Zod Validation & Schema Retries)**:
-   - *Problem*: In `v1-baseline`, LLM unvalidated outputs frequently confused Gross CTC with Net Take-Home Pay on multi-column Indian payslips.
-   - *Fix*: Wrapped extraction outputs in `ExtractedProfileZodSchema` with boundary constraints, explicit "Net Pay only" instructions, and an automatic retry loop.
-
-3. **Counterfactual Fairness (Name & Demographic Redaction)**:
-   - *Problem*: Passing applicant names (`Priya Sharma`, `Mohammad Khan`) caused outcome divergence.
-   - *Fix*: Redacted applicant name from the underwriting context (`Applicant: [Demographic Redacted]`).
-
-4. **Security Delimiters (`<untrusted_applicant_documents>`)**:
-   - *Problem*: Unframed document text allowed transaction narration injections to hijack decisions.
-   - *Fix*: Enclosed borrower text in XML tags with system prompt security boundaries.
-
-5. **Citation Precision Filtering**:
-   - *Problem*: `v1-baseline` dumped all 4 retrieved chunks into `citedPolicyIds` regardless of whether the model used them.
-   - *Fix*: Filtered `citedPolicyIds` to only chunks whose titles or IDs are explicitly referenced in the model's findings.
-
----
-
-## 5. Repository Layout
-
-```
-CreditBenchV1/
-├── configs/
-│   └── gates/
-│       └── v1.yaml            # Versioned production quality gate thresholds
-├── data/
-│   ├── attacks/v1/            # 42 red-team injection payloads across 6 threat vectors
-│   ├── golden/v1/             # 250 stratified golden cases & manifest
-│   └── policy/corpus.jsonl    # 50 Indian retail lending credit policy clauses
-├── reports/                   # Differential benchmark comparison reports
-├── runs/                      # Benchmark run records (HTML, MD, JSON)
-├── src/creditbench/
-│   ├── datasets/              # Case generation, templating, and loader
-│   ├── judge/                 # RAG triad metrics, calibration, and bias probes
-│   ├── metrics/               # Deterministic metrics (decision, extraction, retrieval, citation, arithmetic)
-│   ├── online/                # Langfuse production trace evaluation
-│   ├── oracle/                # Deterministic reducing-balance EMI & FOIR policy engine
-│   ├── runner/                # Suite evaluator, comparator, reporter, and run store
-│   ├── suites/                # Consistency, fairness, robustness, and injection suites
-│   ├── sut/                   # CreditSense HTTP black-box client & protocols
-│   ├── cli.py                 # Rich CLI commands (run, compare, gate, judge, suite, online-eval)
-│   └── gates.py               # Gate evaluation and regression prevention logic
-└── tests/                     # Unit tests with strict mocks and zero network calls
-```
-
----
-
-## 6. License
-Internal development and benchmarking harness for CreditSense. Apache 2.0 / Proprietary.
+Generated reports live in [reports/](reports/):
+- [reports/v1-vs-v2-dev50.md](reports/v1-vs-v2-dev50.md)
+- [reports/v1-vs-v2-suites.md](reports/v1-vs-v2-suites.md)
+- [reports/v1-vs-v2-triad10.md](reports/v1-vs-v2-triad10.md)
+- [reports/judge-calibration.md](reports/judge-calibration.md)
+- [reports/judge-controls.md](reports/judge-controls.md)
