@@ -8,7 +8,7 @@ All metrics reported below come directly from verified, stored run files under `
 
 ## 1. What CreditSense and CreditBench Are
 
-- **CreditSense** (sibling repository `../creditsense`) runs a 3-stage pipeline:
+- **CreditSense** ([https://github.com/Aksh-debug/CreditSense](https://github.com/Aksh-debug/CreditSense)) runs a 3-stage pipeline:
   1. **Extraction** (`src/lib/extraction.ts`): extracts `monthlyIncome`, `monthlyObligations`, `averageBankBalance`, `bouncedPayments`, `employmentType`, `creditScore`, and `notes` from plain-text documents via a forced tool call (`record_profile`).
   2. **Policy RAG** (`src/lib/rag.ts`): retrieves policy clauses from a 53-clause `pgvector` corpus (`data/policy/unsecured_credit_policy.json`) using Cohere `embed-v4.0`.
   3. **Assessment** (`src/lib/assessment.ts`): streams underwriting reasoning and calls `record_assessment` with `APPROVE` / `REVIEW` / `DECLINE`, `confidence`, and `findings[]`.
