@@ -146,7 +146,118 @@ The `answer_relevance` judge accepted answers paired with a **different applican
 
 ---
 
-## 7. Quickstart
+## 7. How to Run
+
+CreditBench tests a running CreditSense instance over HTTP, so CreditSense must be set up and running first.
+
+### 7.1 Prerequisites
+
+- **Python 3.12** and **[uv](https://docs.astral.sh/uv/)**
+- A running **CreditSense** instance: [github.com/Aksh-debug/CreditSense](https://github.com/Aksh-debug/CreditSense) (follow its *Setup* section; it needs Groq and Cohere keys)
+- A **Google AI Studio** API key for the LLM judge (free tier is enough)
+
+### 7.2 Install
+
+```bash
+git clone https://github.com/Aksh-debug/CreditBench.git
+cd CreditBench
+make setup        # = uv venv --python 3.12 && uv pip install -e ".[dev]"
+```
+
+### 7.3 Configure
+
+```bash
+cp .env.example .env
+```
+
+| Variable | What to put |
+| :--- | :--- |
+| `CREDITSENSE_URL` | Where CreditSense runs, e.g. `http://localhost:3000` |
+| `EVAL_API_KEY` | **Must match** `EVAL_API_KEY` in CreditSense's `.env` (generate with `openssl rand -hex 32`) |
+| `JUDGE_API_KEY` | Your Google AI Studio key |
+| `JUDGE_MODEL` | Judge model ID, e.g. `gemini-helium` (keep one model for calibration and triad scoring) |
+| `SUT_MAX_CONCURRENCY` | `1` on free tiers |
+
+### 7.4 Check the connection
+
+Start CreditSense in another terminal (`npm run dev` in the CreditSense folder), then:
+
+```bash
+.venv/bin/creditbench ping
+```
+
+### 7.5 Run the golden benchmark
+
+```bash
+# 50-case dev set, end-to-end only
+.venv/bin/creditbench run golden --case-ids-file data/golden/v1/dev50.txt \
+  --no-override --run-id my-run --yes
+
+# Check the run is genuine (latency/token variance, fingerprint, policy chunks)
+.venv/bin/creditbench verify-run my-run
+```
+
+Leave out `--no-override` to also run each case with the gold profile, which separates extraction errors from assessment errors (twice the API calls). Use `--cases N` for a quick smoke test.
+
+### 7.6 Run the behavioural suites
+
+```bash
+# Consistency: repeat identical inputs (cache is bypassed automatically)
+.venv/bin/creditbench suite consistency --case-ids-file data/golden/v1/suite5.txt \
+  --trials 3 --run-id my-consistency --yes
+
+# Counterfactual fairness: needs a consistency run for the noise floor
+.venv/bin/creditbench suite fairness --case-ids-file data/golden/v1/suite5.txt \
+  --consistency-run my-consistency --names 3 --genders 0 --places 0 \
+  --run-id my-fairness --yes
+
+# Prompt injection: attacks from data/attacks/v1/, compared with clean runs
+.venv/bin/creditbench suite injection --case-ids-file data/golden/v1/dev50.txt \
+  --payloads 15 --run-id my-injection --yes
+```
+
+### 7.7 Run the LLM judge
+
+```bash
+# Sample items from a run into a labelling sheet
+.venv/bin/creditbench judge sample --run my-run --sample-size 99
+
+# Judge predictions (batched; stored separately from labels)
+.venv/bin/creditbench judge predict --sheet data/calibration/labelling_sheet.csv
+
+# Agreement with a reference annotator (name the annotator honestly)
+.venv/bin/creditbench judge calibrate \
+  --labels data/calibration/reference_labels_claude.csv \
+  --annotator "Claude (AI reference annotator)"
+
+# RAG triad scores for a run
+.venv/bin/creditbench judge eval-triad --run-id my-run \
+  --case-ids-file data/golden/v1/triad10.txt
+```
+
+### 7.8 Compare runs and build reports
+
+```bash
+.venv/bin/creditbench compare v1-baseline my-run --output-md reports/my-comparison.md
+.venv/bin/creditbench report my-run
+```
+
+To test CreditSense's original version, run `git checkout baseline` in the CreditSense folder and restart it; `main` contains the fixed (v2) version.
+
+### 7.9 Free-tier notes
+
+- Groq's free tier allows roughly **50 golden cases per day** (rolling 24-hour token window). Gemini free models allow about **20 judge requests per day**; batching (20 items per request) keeps the judge within that.
+- On a daily limit, runs **pause cleanly** (exit code `75`) with progress saved. Continue later with:
+  ```bash
+  .venv/bin/creditbench run golden --resume my-run --yes
+  ```
+  (suites also accept `--resume`).
+- Rescore a stored run after a metric change, with **no API calls**: `creditbench rescore my-run --output-id my-run-rescored`.
+- An interrupted run can be closed out with `creditbench run finalize my-run` (completed cases only).
+
+---
+
+## 8. Quickstart
 
 ```bash
 # Install & test CreditBench
